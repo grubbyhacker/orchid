@@ -1,0 +1,24 @@
+interactions:
+- request:
+    body: null
+    headers:
+      Accept:
+      - '*/*'
+      Accept-Encoding:
+      - gzip, deflate
+      Connection:
+      - keep-alive
+      User-Agent:
+      - orchid-retrieval/0.1 (+https://example.invalid/offline-by-default)
+    method: GET
+    uri: https://allowed.source.test/page-one
+  response:
+    body:
+      string: "<html><head><title>Safe Retrieval Bottleneck</title></head><body><main><h1>Safe Retrieval Bottleneck</h1><p>The bottleneck appears in the first pass when the retriever only checks one narrow source and misses confirming details.</p><p>This page helps identify the bottleneck in the research loop.</p></main></body></html>"
+    headers:
+      Content-Type:
+      - text/html; charset=utf-8
+    status:
+      code: 200
+      message: OK
+version: 1

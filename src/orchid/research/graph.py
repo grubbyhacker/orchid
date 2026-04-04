@@ -58,6 +58,7 @@ def build_research_graph(
                 query_text=state["active_query"],
                 constraints=state["active_constraints"],
                 iteration=state["iteration"],
+                seed_urls=scenario.seed_urls,
             )
         )
         if evidence_store is not None:

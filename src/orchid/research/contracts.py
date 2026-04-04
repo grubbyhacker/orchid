@@ -16,6 +16,7 @@ class SearchRequest:
     query_text: str
     constraints: tuple[str, ...]
     iteration: int
+    seed_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +27,8 @@ class EvidenceRecord:
     source_uri: str
     supports_constraints: tuple[str, ...]
     quality_score: float
+    source_domain: str | None = None
+    retrieved_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +48,7 @@ class ResearchScenario:
     base_constraints: tuple[str, ...]
     expected_refinement: str
     success_threshold: float
+    seed_urls: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -79,4 +83,3 @@ def build_synthetic_failure_then_refine_scenario() -> ResearchScenario:
         expected_refinement="include mitigation details and concrete resolution evidence",
         success_threshold=0.8,
     )
-

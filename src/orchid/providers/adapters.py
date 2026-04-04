@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import requests
 import vcr
@@ -25,6 +29,7 @@ if TYPE_CHECKING:
 class ProviderBackend(str, Enum):
     SYNTHETIC = "synthetic"
     OPENROUTER = "openrouter"
+    RETRIEVAL = "retrieval"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +52,14 @@ class OpenRouterResponseError(RuntimeError):
 
 class OpenRouterRateLimitError(OpenRouterResponseError):
     """Raised when OpenRouter or the upstream model returns a rate limit."""
+
+
+class RetrievalPolicyError(RuntimeError):
+    """Raised when a retrieval request violates the local safety policy."""
+
+
+class RetrievalResponseError(RuntimeError):
+    """Raised when a retrieval response is missing usable source material."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +115,26 @@ class ProviderBundle:
     backend: ProviderBackend
     search: SearchProvider
     evaluate: EvaluateProvider
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalSafetyPolicy:
+    allow_live_requests: bool = False
+    record_mode: str = "none"
+    allowed_domains: tuple[str, ...] = ()
+    blocked_domains: tuple[str, ...] = (
+        "google.com",
+        "www.google.com",
+        "youtube.com",
+        "www.youtube.com",
+        "youtu.be",
+    )
+    user_agent: str = "orchid-retrieval/0.1 (+https://example.invalid/offline-by-default)"
+    max_requests_per_domain: int = 2
+    min_interval_seconds: float = 2.0
+    max_pages_per_run: int = 3
+    max_redirects: int = 3
+    max_bytes_per_page: int = 250000
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +285,133 @@ class OpenRouterTransport:
         ) from last_error
 
 
+@dataclass(slots=True)
+class RetrievalTransport:
+    cassette_library_dir: Path
+    policy: RetrievalSafetyPolicy = RetrievalSafetyPolicy()
+    retry_policy: RetryPolicy = RetryPolicy(max_attempts=1, timeout_seconds=10.0)
+    _request_counts: dict[str, int] = field(init=False, repr=False)
+    _last_request_at: dict[str, float] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.cassette_library_dir.mkdir(parents=True, exist_ok=True)
+        self._request_counts: dict[str, int] = {}
+        self._last_request_at: dict[str, float] = {}
+
+    def fetch_text(self, *, url: str, cassette_name: str) -> str:
+        domain = _normalized_domain(url)
+        self._validate_domain(domain)
+        self._enforce_budget(domain)
+
+        cassette_path = self.cassette_library_dir / cassette_name
+        if (
+            self.policy.allow_live_requests
+            and self.policy.record_mode == "none"
+            and not cassette_path.exists()
+        ):
+            return self._request_live(url=url)
+
+        recorder = vcr.VCR(
+            cassette_library_dir=str(self.cassette_library_dir),
+            record_mode=self.policy.record_mode,
+            match_on=("method", "scheme", "host", "port", "path", "query"),
+            filter_headers=["user-agent"],
+        )
+        headers = {"User-Agent": self.policy.user_agent}
+        last_error: Exception | None = None
+        self._record_request(domain)
+
+        for _attempt in range(1, self.retry_policy.max_attempts + 1):
+            try:
+                with recorder.use_cassette(str(cassette_path), allow_playback_repeats=True):
+                    response = requests.get(
+                        url,
+                        headers=headers,
+                        timeout=self.retry_policy.timeout_seconds,
+                        allow_redirects=True,
+                    )
+                    return self._validate_response(url=url, response=response)
+            except RetrievalPolicyError:
+                raise
+            except Exception as exc:  # pragma: no cover - exercised via failure test
+                last_error = exc
+
+        raise RetrievalResponseError(
+            f"Retrieval request failed after {self.retry_policy.max_attempts} attempts for '{url}'."
+        ) from last_error
+
+    def _request_live(self, *, url: str) -> str:
+        domain = _normalized_domain(url)
+        headers = {"User-Agent": self.policy.user_agent}
+        last_error: Exception | None = None
+        self._record_request(domain)
+
+        for _attempt in range(1, self.retry_policy.max_attempts + 1):
+            try:
+                response = requests.get(
+                    url,
+                    headers=headers,
+                    timeout=self.retry_policy.timeout_seconds,
+                    allow_redirects=True,
+                )
+                return self._validate_response(url=url, response=response)
+            except RetrievalPolicyError:
+                raise
+            except Exception as exc:  # pragma: no cover - exercised via failure test
+                last_error = exc
+
+        raise RetrievalResponseError(
+            f"Retrieval live request failed after {self.retry_policy.max_attempts} attempts for '{url}'."
+        ) from last_error
+
+    def _enforce_budget(self, domain: str) -> None:
+        count = self._request_counts.get(domain, 0)
+        if count >= self.policy.max_requests_per_domain:
+            raise RetrievalPolicyError(
+                f"Retrieval policy exhausted the request budget for domain '{domain}'."
+            )
+        if self.policy.min_interval_seconds <= 0:
+            return
+        last_request_at = self._last_request_at.get(domain)
+        if last_request_at is None:
+            return
+        remaining = self.policy.min_interval_seconds - (time.monotonic() - last_request_at)
+        if remaining > 0:
+            time.sleep(remaining)
+
+    def _record_request(self, domain: str) -> None:
+        self._request_counts[domain] = self._request_counts.get(domain, 0) + 1
+        self._last_request_at[domain] = time.monotonic()
+
+    def _validate_domain(self, domain: str) -> None:
+        if _domain_matches(domain, self.policy.blocked_domains):
+            raise RetrievalPolicyError(
+                f"Retrieval policy blocks domain '{domain}'."
+            )
+        if self.policy.allowed_domains and not _domain_matches(domain, self.policy.allowed_domains):
+            raise RetrievalPolicyError(
+                f"Retrieval policy does not allow domain '{domain}'."
+            )
+
+    def _validate_response(self, *, url: str, response: requests.Response) -> str:
+        if response.status_code == 429:
+            raise RetrievalPolicyError(f"Retrieval rate-limited for '{url}'.")
+        response.raise_for_status()
+        if len(response.history) > self.policy.max_redirects:
+            raise RetrievalPolicyError(f"Retrieval exceeded redirect budget for '{url}'.")
+        content_type = response.headers.get("Content-Type", "")
+        if "text/html" not in content_type and "text/plain" not in content_type:
+            raise RetrievalResponseError(
+                f"Retrieval response for '{url}' was not HTML or plain text."
+            )
+        body = response.text
+        if len(body.encode("utf-8")) > self.policy.max_bytes_per_page:
+            raise RetrievalPolicyError(f"Retrieval exceeded byte budget for '{url}'.")
+        if _looks_like_abuse_challenge(body):
+            raise RetrievalPolicyError(f"Retrieval encountered a challenge page for '{url}'.")
+        return body
+
+
 def build_provider_bundle(
     *,
     backend: ProviderBackend = ProviderBackend.SYNTHETIC,
@@ -296,6 +456,22 @@ def build_provider_bundle(
                 transport=transport,
                 route=transport.config.evaluate_route,
             ),
+        )
+
+    if backend is ProviderBackend.RETRIEVAL:
+        transport = RetrievalTransport(
+            cassette_library_dir=cassette_library_dir,
+            policy=(
+                runtime_config.provider.retrieval_policy
+                if runtime_config is not None
+                else RetrievalSafetyPolicy()
+            ),
+            retry_policy=retry_policy,
+        )
+        return ProviderBundle(
+            backend=backend,
+            search=RetrievalSearchProvider(transport=transport),
+            evaluate=ConstraintCoverageEvaluateProvider(),
         )
 
     raise NotImplementedError(f"Backend '{backend.value}' is not implemented yet.")
@@ -375,6 +551,103 @@ class SyntheticEvaluateProvider:
             rationale=response["rationale"],
             missing_constraints=tuple(response["missing_constraints"]),
             next_query_hint=response.get("next_query_hint"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalSearchProvider:
+    transport: RetrievalTransport
+
+    def search(self, request: SearchRequest) -> list[EvidenceRecord]:
+        seed_urls = tuple(dict.fromkeys(request.seed_urls))
+        if not seed_urls:
+            raise RetrievalPolicyError(
+                "Retrieval search requires explicit seed URLs. Live web discovery is not enabled by default."
+            )
+
+        evidence: list[EvidenceRecord] = []
+        for index, url in enumerate(seed_urls[: self.transport.policy.max_pages_per_run]):
+            html = self.transport.fetch_text(
+                url=url,
+                cassette_name=(
+                    f"{request.scenario_id}/retrieval_iteration_{request.iteration}_{index}.yaml"
+                ),
+            )
+            parsed = _extract_retrieval_document(url=url, body=html)
+            matched_constraints = _match_constraints(
+                constraints=request.constraints,
+                text=f"{parsed.title}\n{parsed.summary}\n{parsed.content}",
+            )
+            if not matched_constraints:
+                continue
+            evidence.append(
+                EvidenceRecord(
+                    evidence_id=f"retrieval-{request.iteration}-{index}",
+                    title=parsed.title,
+                    summary=parsed.summary,
+                    source_uri=url,
+                    source_domain=_normalized_domain(url),
+                    retrieved_at=datetime.now(timezone.utc).isoformat(),
+                    supports_constraints=matched_constraints,
+                    quality_score=_score_retrieval_quality(
+                        matched_constraints=matched_constraints,
+                        total_constraints=request.constraints,
+                        content=parsed.content,
+                    ),
+                )
+            )
+
+        if not evidence:
+            raise RetrievalResponseError(
+                "Retrieval search did not produce any evidence that matched the active constraints."
+            )
+        return evidence
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintCoverageEvaluateProvider:
+    def evaluate(
+        self,
+        *,
+        objective: str,
+        evidence: list[EvidenceRecord],
+        active_constraints: tuple[str, ...],
+        iteration: int,
+    ) -> EvaluationResult:
+        del objective, iteration
+        covered = {
+            constraint
+            for item in evidence
+            for constraint in item.supports_constraints
+            if constraint in active_constraints
+        }
+        missing_constraints = tuple(
+            constraint for constraint in active_constraints if constraint not in covered
+        )
+        average_quality = (
+            sum(item.quality_score for item in evidence) / len(evidence) if evidence else 0.0
+        )
+        coverage_ratio = (
+            len(covered) / len(active_constraints) if active_constraints else 1.0
+        )
+        score = round(((coverage_ratio * 0.7) + (average_quality * 0.3)), 3)
+        if missing_constraints:
+            missing_text = ", ".join(missing_constraints)
+            return EvaluationResult(
+                status=EvaluationStatus.REFINE,
+                score=score,
+                rationale=(
+                    "Retrieved evidence did not yet cover all active constraints. "
+                    f"Missing: {missing_text}."
+                ),
+                missing_constraints=missing_constraints,
+                next_query_hint=f"find sources covering: {missing_text}",
+            )
+        return EvaluationResult(
+            status=EvaluationStatus.PASS,
+            score=score,
+            rationale="Retrieved evidence covered the active constraints with source-backed material.",
+            missing_constraints=(),
         )
 
 
@@ -494,6 +767,13 @@ class OpenRouterEvaluateProvider:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedRetrievalDocument:
+    title: str
+    summary: str
+    content: str
+
+
 def _build_openrouter_request(
     *,
     route: OpenRouterModelRoute,
@@ -510,6 +790,81 @@ def _build_openrouter_request(
     if route.fallback_models:
         request_body["models"] = [route.primary_model, *route.fallback_models]
     return request_body
+
+
+def _normalized_domain(url: str) -> str:
+    return urlparse(url).netloc.lower()
+
+
+def _domain_matches(domain: str, patterns: tuple[str, ...]) -> bool:
+    for pattern in patterns:
+        normalized = pattern.lower()
+        if domain == normalized or domain.endswith(f".{normalized}"):
+            return True
+    return False
+
+
+def _looks_like_abuse_challenge(body: str) -> bool:
+    lowered = body.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "captcha",
+            "unusual traffic",
+            "verify you are human",
+            "access denied",
+        )
+    )
+
+
+def _extract_retrieval_document(*, url: str, body: str) -> ParsedRetrievalDocument:
+    parser = _HTMLTextExtractor()
+    parser.feed(body)
+    parser.close()
+
+    title = parser.title or url
+    text = " ".join(parser.text_chunks)
+    text = " ".join(text.split())
+    if not text:
+        raise RetrievalResponseError(f"Retrieval source '{url}' did not contain usable text.")
+    summary = text[:280].rsplit(" ", 1)[0].strip() if len(text) > 280 else text
+    return ParsedRetrievalDocument(
+        title=title.strip(),
+        summary=summary.strip() or text[:280].strip(),
+        content=text,
+    )
+
+
+def _match_constraints(*, constraints: tuple[str, ...], text: str) -> tuple[str, ...]:
+    lowered_text = text.lower()
+    matched: list[str] = []
+    for constraint in constraints:
+        constraint_text = constraint.lower()
+        tokens = [
+            token
+            for token in constraint_text.replace("-", " ").split()
+            if token and token not in {"the", "a", "an", "and", "or", "why", "show", "include"}
+        ]
+        if constraint_text in lowered_text:
+            matched.append(constraint)
+            continue
+        if not tokens:
+            continue
+        overlap = sum(1 for token in tokens if token in lowered_text)
+        if overlap / len(tokens) >= 0.6:
+            matched.append(constraint)
+    return tuple(matched)
+
+
+def _score_retrieval_quality(
+    *,
+    matched_constraints: tuple[str, ...],
+    total_constraints: tuple[str, ...],
+    content: str,
+) -> float:
+    coverage = len(matched_constraints) / len(total_constraints) if total_constraints else 1.0
+    text_factor = min(1.0, max(0.2, len(content) / 1200))
+    return round(_coerce_quality_score((coverage * 0.75) + (text_factor * 0.25)), 3)
 
 
 def _parse_response_content_as_json(response: dict[str, Any]) -> dict[str, Any]:
@@ -550,8 +905,9 @@ def _coerce_quality_score(value: Any) -> float:
 
 
 def _serialize_evidence(evidence: list[EvidenceRecord]) -> list[dict[str, Any]]:
-    return [
-        {
+    serialized: list[dict[str, Any]] = []
+    for item in evidence:
+        payload = {
             "evidence_id": item.evidence_id,
             "title": item.title,
             "summary": item.summary,
@@ -559,8 +915,12 @@ def _serialize_evidence(evidence: list[EvidenceRecord]) -> list[dict[str, Any]]:
             "supports_constraints": list(item.supports_constraints),
             "quality_score": item.quality_score,
         }
-        for item in evidence
-    ]
+        if item.source_domain is not None:
+            payload["source_domain"] = item.source_domain
+        if item.retrieved_at is not None:
+            payload["retrieved_at"] = item.retrieved_at
+        serialized.append(payload)
+    return serialized
 
 
 def _build_openrouter_http_error_message(response: requests.Response) -> str:
@@ -588,3 +948,38 @@ def _build_openrouter_headers(config: OpenRouterConfig) -> dict[str, str]:
     if config.referer is not None:
         headers["HTTP-Referer"] = config.referer
     return headers
+
+
+class _HTMLTextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._ignore_depth = 0
+        self._in_title = False
+        self.title = ""
+        self.text_chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        if tag in {"script", "style", "noscript"}:
+            self._ignore_depth += 1
+            return
+        if tag == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript"} and self._ignore_depth > 0:
+            self._ignore_depth -= 1
+            return
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._ignore_depth > 0:
+            return
+        normalized = " ".join(data.split())
+        if not normalized:
+            return
+        if self._in_title:
+            self.title = normalized
+            return
+        self.text_chunks.append(normalized)

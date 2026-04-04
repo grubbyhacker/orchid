@@ -48,6 +48,8 @@ def test_writer_input_preserves_structured_finalized_output() -> None:
         title="Synthetic bottleneck",
         summary="Initial evidence lacks mitigation detail.",
         source_uri="cassette://synthetic/ev-1",
+        source_domain="synthetic",
+        retrieved_at="2026-04-04T00:00:00+00:00",
         supports_constraints=("identify the bottleneck",),
         quality_score=0.55,
     )
@@ -80,7 +82,9 @@ def test_search_request_captures_iteration_specific_constraints() -> None:
         query_text="refined query",
         constraints=("identify bottleneck", "include mitigation details"),
         iteration=1,
+        seed_urls=("https://allowed.source.test/page-one",),
     )
 
     assert request.iteration == 1
     assert request.constraints[-1] == "include mitigation details"
+    assert request.seed_urls == ("https://allowed.source.test/page-one",)

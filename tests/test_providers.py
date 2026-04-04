@@ -11,12 +11,21 @@ from orchid.providers.adapters import (
     OpenRouterResponseError,
     ProviderBackend,
     ProviderReplayError,
+    RetrievalPolicyError,
+    RetrievalResponseError,
+    RetrievalSafetyPolicy,
     RetryPolicy,
     _build_openrouter_request,
     _parse_response_content_as_json,
     build_provider_bundle,
 )
-from orchid.research.contracts import EvaluationStatus, SearchRequest, build_synthetic_failure_then_refine_scenario
+from orchid.config import AppRuntimeConfig, ProviderRuntimeConfig, ExecutionRuntimeConfig, StorageRuntimeConfig
+from orchid.research.contracts import (
+    EvaluationStatus,
+    ResearchScenario,
+    SearchRequest,
+    build_synthetic_failure_then_refine_scenario,
+)
 
 
 CASSETTE_DIR = Path("data/cassettes")
@@ -137,6 +146,162 @@ def test_build_provider_bundle_builds_openrouter_backend() -> None:
     assert bundle.evaluate is not None
 
 
+def test_build_provider_bundle_builds_retrieval_backend_from_runtime_config() -> None:
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                max_requests_per_domain=1,
+                min_interval_seconds=0.0,
+                max_pages_per_run=1,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+
+    assert bundle.backend is ProviderBackend.RETRIEVAL
+    assert bundle.search is not None
+    assert bundle.evaluate is not None
+
+
+def test_retrieval_search_provider_replays_safe_html_sources() -> None:
+    scenario = _build_retrieval_scenario()
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                max_requests_per_domain=2,
+                min_interval_seconds=0.0,
+                max_pages_per_run=2,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+
+    evidence = bundle.search.search(
+        SearchRequest(
+            scenario_id=scenario.scenario_id,
+            objective=scenario.objective,
+            query_text=scenario.initial_query,
+            constraints=scenario.base_constraints,
+            iteration=0,
+            seed_urls=scenario.seed_urls,
+        )
+    )
+
+    assert len(evidence) == 2
+    assert evidence[0].source_uri == "https://allowed.source.test/page-one"
+    assert evidence[0].source_domain == "allowed.source.test"
+    assert evidence[0].retrieved_at is not None
+    assert "identify the bottleneck" in evidence[0].supports_constraints
+    assert "show why the first pass is insufficient" in evidence[1].supports_constraints
+
+
+def test_retrieval_search_provider_blocks_disallowed_domains() -> None:
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                blocked_domains=("google.com", "youtube.com"),
+                max_requests_per_domain=1,
+                min_interval_seconds=0.0,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+
+    with pytest.raises(RetrievalPolicyError):
+        bundle.search.search(
+            SearchRequest(
+                scenario_id="retrieval-safe-demo",
+                objective="Test retrieval safety policy.",
+                query_text="blocked",
+                constraints=("identify the bottleneck",),
+                iteration=0,
+                seed_urls=("https://www.google.com/search?q=orchid",),
+            )
+        )
+
+
+def test_retrieval_search_provider_enforces_per_domain_budget() -> None:
+    scenario = _build_retrieval_scenario()
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                max_requests_per_domain=1,
+                min_interval_seconds=0.0,
+                max_pages_per_run=2,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+
+    with pytest.raises(RetrievalPolicyError):
+        bundle.search.search(
+            SearchRequest(
+                scenario_id=scenario.scenario_id,
+                objective=scenario.objective,
+                query_text=scenario.initial_query,
+                constraints=scenario.base_constraints,
+                iteration=0,
+                seed_urls=scenario.seed_urls,
+            )
+        )
+
+
+def test_retrieval_search_provider_requires_matching_evidence() -> None:
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                max_requests_per_domain=1,
+                min_interval_seconds=0.0,
+                max_pages_per_run=1,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+
+    with pytest.raises(RetrievalResponseError):
+        bundle.search.search(
+            SearchRequest(
+                scenario_id="retrieval-safe-demo",
+                objective="No matching evidence should be found.",
+                query_text="no match",
+                constraints=("unrelated impossible constraint",),
+                iteration=0,
+                seed_urls=("https://allowed.source.test/page-one",),
+            )
+        )
+
+
 def test_openrouter_request_includes_primary_and_fallback_models() -> None:
     request_body = _build_openrouter_request(
         route=OpenRouterModelRoute(
@@ -247,3 +412,21 @@ def test_openrouter_live_providers_replay_or_record_once() -> None:
 def _remove_file_if_present(path: Path) -> None:
     if path.exists():
         path.unlink()
+
+
+def _build_retrieval_scenario() -> ResearchScenario:
+    return ResearchScenario(
+        scenario_id="retrieval-safe-demo",
+        objective="Explain the safe retrieval bottleneck findings.",
+        initial_query="Find grounded evidence about the safe retrieval bottleneck.",
+        base_constraints=(
+            "identify the bottleneck",
+            "show why the first pass is insufficient",
+        ),
+        expected_refinement="include mitigation details and concrete resolution evidence",
+        success_threshold=0.75,
+        seed_urls=(
+            "https://allowed.source.test/page-one",
+            "https://allowed.source.test/page-two",
+        ),
+    )

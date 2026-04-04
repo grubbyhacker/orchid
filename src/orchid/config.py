@@ -9,6 +9,7 @@ from orchid.providers.adapters import (
     OpenRouterConfigurationError,
     OpenRouterModelRoute,
     ProviderBackend,
+    RetrievalSafetyPolicy,
     RetryPolicy,
 )
 
@@ -49,6 +50,7 @@ class ProviderRuntimeConfig:
     backend: ProviderBackend = ProviderBackend.SYNTHETIC
     search_route: OpenRouterModelRoute = OpenRouterModelRoute()
     evaluate_route: OpenRouterModelRoute = OpenRouterModelRoute()
+    retrieval_policy: RetrievalSafetyPolicy = RetrievalSafetyPolicy()
     openrouter_api_key: str | None = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1/chat/completions"
     openrouter_app_name: str = "orchid"
@@ -101,9 +103,40 @@ class AppRuntimeConfig:
                         OpenRouterModelRoute().primary_model,
                     ),
                     fallback_models=_read_csv_env(
-                        "ORCHID_OPENROUTER_EVALUATE_FALLBACK_MODELS"
+                    "ORCHID_OPENROUTER_EVALUATE_FALLBACK_MODELS"
                     )
                     or OpenRouterModelRoute().fallback_models,
+                ),
+                retrieval_policy=RetrievalSafetyPolicy(
+                    allow_live_requests=_read_bool(
+                        "ORCHID_ALLOW_LIVE_RETRIEVAL",
+                        default=False,
+                    ),
+                    record_mode="once"
+                    if _read_bool("ORCHID_RECORD_RETRIEVAL", default=False)
+                    else "none",
+                    allowed_domains=_read_csv_env("ORCHID_RETRIEVAL_ALLOWED_DOMAINS"),
+                    blocked_domains=_read_csv_env("ORCHID_RETRIEVAL_BLOCKED_DOMAINS")
+                    or RetrievalSafetyPolicy().blocked_domains,
+                    user_agent=os.getenv(
+                        "ORCHID_RETRIEVAL_USER_AGENT",
+                        RetrievalSafetyPolicy().user_agent,
+                    ),
+                    max_requests_per_domain=int(
+                        os.getenv("ORCHID_RETRIEVAL_MAX_REQUESTS_PER_DOMAIN", "2")
+                    ),
+                    min_interval_seconds=float(
+                        os.getenv("ORCHID_RETRIEVAL_MIN_INTERVAL_SECONDS", "2.0")
+                    ),
+                    max_pages_per_run=int(
+                        os.getenv("ORCHID_RETRIEVAL_MAX_PAGES_PER_RUN", "3")
+                    ),
+                    max_redirects=int(
+                        os.getenv("ORCHID_RETRIEVAL_MAX_REDIRECTS", "3")
+                    ),
+                    max_bytes_per_page=int(
+                        os.getenv("ORCHID_RETRIEVAL_MAX_BYTES_PER_PAGE", "250000")
+                    ),
                 ),
                 openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
                 openrouter_base_url=os.getenv(

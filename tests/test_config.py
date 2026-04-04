@@ -23,6 +23,10 @@ def test_app_runtime_config_from_env_uses_safe_defaults(
     monkeypatch.delenv("ORCHID_OPENROUTER_SEARCH_FALLBACK_MODELS", raising=False)
     monkeypatch.delenv("ORCHID_OPENROUTER_EVALUATE_MODEL", raising=False)
     monkeypatch.delenv("ORCHID_OPENROUTER_EVALUATE_FALLBACK_MODELS", raising=False)
+    monkeypatch.delenv("ORCHID_ALLOW_LIVE_RETRIEVAL", raising=False)
+    monkeypatch.delenv("ORCHID_RECORD_RETRIEVAL", raising=False)
+    monkeypatch.delenv("ORCHID_RETRIEVAL_ALLOWED_DOMAINS", raising=False)
+    monkeypatch.delenv("ORCHID_RETRIEVAL_BLOCKED_DOMAINS", raising=False)
 
     config = AppRuntimeConfig.from_env()
 
@@ -39,14 +43,26 @@ def test_app_runtime_config_from_env_uses_safe_defaults(
     assert config.provider.search_route.fallback_models == (
         "google/gemini-3.1-flash-lite-preview",
     )
+    assert config.provider.retrieval_policy.allow_live_requests is False
+    assert "google.com" in config.provider.retrieval_policy.blocked_domains
+    assert "youtube.com" in config.provider.retrieval_policy.blocked_domains
 
 
 def test_app_runtime_config_from_env_reads_provider_and_storage_overrides(
     monkeypatch,
 ) -> None:
-    monkeypatch.setenv("ORCHID_PROVIDER_BACKEND", "openrouter")
+    monkeypatch.setenv("ORCHID_PROVIDER_BACKEND", "retrieval")
     monkeypatch.setenv("ORCHID_ALLOW_LIVE_OPENROUTER", "true")
     monkeypatch.setenv("ORCHID_RECORD_OPENROUTER", "true")
+    monkeypatch.setenv("ORCHID_ALLOW_LIVE_RETRIEVAL", "true")
+    monkeypatch.setenv("ORCHID_RECORD_RETRIEVAL", "true")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_ALLOWED_DOMAINS", "docs.python.org,developer.mozilla.org")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_BLOCKED_DOMAINS", "google.com,youtube.com")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_MAX_REQUESTS_PER_DOMAIN", "1")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_MIN_INTERVAL_SECONDS", "3.5")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_MAX_PAGES_PER_RUN", "2")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_MAX_REDIRECTS", "1")
+    monkeypatch.setenv("ORCHID_RETRIEVAL_MAX_BYTES_PER_PAGE", "4096")
     monkeypatch.setenv("ORCHID_PROVIDER_MAX_ATTEMPTS", "1")
     monkeypatch.setenv("ORCHID_PROVIDER_TIMEOUT_SECONDS", "12.5")
     monkeypatch.setenv("ORCHID_ENABLE_CHECKPOINTS", "false")
@@ -66,7 +82,7 @@ def test_app_runtime_config_from_env_reads_provider_and_storage_overrides(
         execution=config.execution
     )
 
-    assert config.provider.backend is ProviderBackend.OPENROUTER
+    assert config.provider.backend is ProviderBackend.RETRIEVAL
     assert config.execution.allow_live_openrouter is True
     assert config.execution.record_openrouter_cassettes is True
     assert config.execution.enable_checkpoints is False
@@ -81,6 +97,21 @@ def test_app_runtime_config_from_env_reads_provider_and_storage_overrides(
     assert config.provider.search_route.fallback_models == ("fallback-a", "fallback-b")
     assert config.provider.evaluate_route.primary_model == "primary-evaluate"
     assert config.provider.evaluate_route.fallback_models == ("fallback-c",)
+    assert config.provider.retrieval_policy.allow_live_requests is True
+    assert config.provider.retrieval_policy.record_mode == "once"
+    assert config.provider.retrieval_policy.allowed_domains == (
+        "docs.python.org",
+        "developer.mozilla.org",
+    )
+    assert config.provider.retrieval_policy.blocked_domains == (
+        "google.com",
+        "youtube.com",
+    )
+    assert config.provider.retrieval_policy.max_requests_per_domain == 1
+    assert config.provider.retrieval_policy.min_interval_seconds == 3.5
+    assert config.provider.retrieval_policy.max_pages_per_run == 2
+    assert config.provider.retrieval_policy.max_redirects == 1
+    assert config.provider.retrieval_policy.max_bytes_per_page == 4096
     assert openrouter_config.record_mode == "once"
     assert openrouter_config.allow_live_requests is True
 

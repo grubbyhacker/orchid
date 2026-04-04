@@ -1,0 +1,24 @@
+interactions:
+- request:
+    body: null
+    headers:
+      Accept:
+      - '*/*'
+      Accept-Encoding:
+      - gzip, deflate
+      Connection:
+      - keep-alive
+      User-Agent:
+      - orchid-retrieval/0.1 (+https://example.invalid/offline-by-default)
+    method: GET
+    uri: https://allowed.source.test/page-two
+  response:
+    body:
+      string: "<html><head><title>Safe Retrieval Follow Up</title></head><body><main><h1>Safe Retrieval Follow Up</h1><p>The first pass is insufficient because it lacks corroborating evidence and mitigation detail from a second source.</p><p>The follow up source explains why the first pass is insufficient before refinement.</p></main></body></html>"
+    headers:
+      Content-Type:
+      - text/html; charset=utf-8
+    status:
+      code: 200
+      message: OK
+version: 1
