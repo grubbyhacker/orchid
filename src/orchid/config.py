@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from orchid.providers.adapters import (
+    OpenRouterConfig,
+    OpenRouterConfigurationError,
+    OpenRouterModelRoute,
+    ProviderBackend,
+    RetryPolicy,
+)
+
+
+def _read_bool(name: str, *, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _read_csv_env(name: str) -> tuple[str, ...]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return ()
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+@dataclass(frozen=True, slots=True)
+class StorageRuntimeConfig:
+    cassette_library_dir: Path = Path("data/cassettes")
+    checkpoint_path: Path = Path("data/checkpoints/checkpoints.pkl")
+    chroma_dir: Path = Path("data/chroma")
+    output_dir: Path = Path("outputs")
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRuntimeConfig:
+    retry_policy: RetryPolicy = RetryPolicy()
+    allow_live_openrouter: bool = False
+    record_openrouter_cassettes: bool = False
+    enable_checkpoints: bool = True
+    enable_chroma: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRuntimeConfig:
+    backend: ProviderBackend = ProviderBackend.SYNTHETIC
+    search_route: OpenRouterModelRoute = OpenRouterModelRoute()
+    evaluate_route: OpenRouterModelRoute = OpenRouterModelRoute()
+    openrouter_api_key: str | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1/chat/completions"
+    openrouter_app_name: str = "orchid"
+    openrouter_referer: str | None = None
+
+    def build_openrouter_config(
+        self,
+        *,
+        execution: ExecutionRuntimeConfig,
+    ) -> OpenRouterConfig:
+        api_key = (self.openrouter_api_key or os.getenv("OPENROUTER_API_KEY", "")).strip()
+        if not api_key:
+            raise OpenRouterConfigurationError(
+                "OPENROUTER_API_KEY is required for the OpenRouter backend."
+            )
+        return OpenRouterConfig(
+            api_key=api_key,
+            search_route=self.search_route,
+            evaluate_route=self.evaluate_route,
+            base_url=self.openrouter_base_url,
+            app_name=self.openrouter_app_name,
+            referer=self.openrouter_referer,
+            record_mode="once" if execution.record_openrouter_cassettes else "none",
+            allow_live_requests=execution.allow_live_openrouter,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AppRuntimeConfig:
+    provider: ProviderRuntimeConfig = ProviderRuntimeConfig()
+    execution: ExecutionRuntimeConfig = ExecutionRuntimeConfig()
+    storage: StorageRuntimeConfig = StorageRuntimeConfig()
+
+    @classmethod
+    def from_env(cls) -> AppRuntimeConfig:
+        return cls(
+            provider=ProviderRuntimeConfig(
+                backend=ProviderBackend(os.getenv("ORCHID_PROVIDER_BACKEND", "synthetic")),
+                search_route=OpenRouterModelRoute(
+                    primary_model=os.getenv(
+                        "ORCHID_OPENROUTER_SEARCH_MODEL",
+                        OpenRouterModelRoute().primary_model,
+                    ),
+                    fallback_models=_read_csv_env("ORCHID_OPENROUTER_SEARCH_FALLBACK_MODELS")
+                    or OpenRouterModelRoute().fallback_models,
+                ),
+                evaluate_route=OpenRouterModelRoute(
+                    primary_model=os.getenv(
+                        "ORCHID_OPENROUTER_EVALUATE_MODEL",
+                        OpenRouterModelRoute().primary_model,
+                    ),
+                    fallback_models=_read_csv_env(
+                        "ORCHID_OPENROUTER_EVALUATE_FALLBACK_MODELS"
+                    )
+                    or OpenRouterModelRoute().fallback_models,
+                ),
+                openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
+                openrouter_base_url=os.getenv(
+                    "OPENROUTER_BASE_URL",
+                    "https://openrouter.ai/api/v1/chat/completions",
+                ),
+                openrouter_app_name=os.getenv("ORCHID_OPENROUTER_APP_NAME", "orchid"),
+                openrouter_referer=os.getenv("OPENROUTER_REFERER"),
+            ),
+            execution=ExecutionRuntimeConfig(
+                retry_policy=RetryPolicy(
+                    max_attempts=int(os.getenv("ORCHID_PROVIDER_MAX_ATTEMPTS", "2")),
+                    timeout_seconds=float(
+                        os.getenv("ORCHID_PROVIDER_TIMEOUT_SECONDS", "5.0")
+                    ),
+                ),
+                allow_live_openrouter=_read_bool(
+                    "ORCHID_ALLOW_LIVE_OPENROUTER",
+                    default=False,
+                ),
+                record_openrouter_cassettes=_read_bool(
+                    "ORCHID_RECORD_OPENROUTER",
+                    default=False,
+                ),
+                enable_checkpoints=_read_bool(
+                    "ORCHID_ENABLE_CHECKPOINTS",
+                    default=True,
+                ),
+                enable_chroma=_read_bool(
+                    "ORCHID_ENABLE_CHROMA",
+                    default=True,
+                ),
+            ),
+            storage=StorageRuntimeConfig(
+                cassette_library_dir=Path(
+                    os.getenv("ORCHID_CASSETTE_DIR", "data/cassettes")
+                ),
+                checkpoint_path=Path(
+                    os.getenv(
+                        "ORCHID_CHECKPOINT_PATH",
+                        "data/checkpoints/checkpoints.pkl",
+                    )
+                ),
+                chroma_dir=Path(os.getenv("ORCHID_CHROMA_DIR", "data/chroma")),
+                output_dir=Path(os.getenv("ORCHID_OUTPUT_DIR", "outputs")),
+            ),
+        )

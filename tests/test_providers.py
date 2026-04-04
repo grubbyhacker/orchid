@@ -1,17 +1,26 @@
+import os
 from pathlib import Path
 
 import pytest
 
 from orchid.providers.adapters import (
+    OpenRouterConfig,
+    OpenRouterConfigurationError,
+    OpenRouterModelRoute,
+    OpenRouterRateLimitError,
+    OpenRouterResponseError,
     ProviderBackend,
     ProviderReplayError,
     RetryPolicy,
+    _build_openrouter_request,
+    _parse_response_content_as_json,
     build_provider_bundle,
 )
 from orchid.research.contracts import EvaluationStatus, SearchRequest, build_synthetic_failure_then_refine_scenario
 
 
 CASSETTE_DIR = Path("data/cassettes")
+LIVE_RECORD_ENV = "ORCHID_RECORD_OPENROUTER"
 
 
 def test_provider_bundle_builds_synthetic_backend() -> None:
@@ -95,3 +104,146 @@ def test_replay_transport_fails_fast_when_cassette_is_missing() -> None:
         )
 
     assert "2 attempts" in str(exc_info.value)
+
+
+def test_openrouter_config_reads_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+
+    config = OpenRouterConfig.from_env()
+
+    assert config.api_key == "test-openrouter-key"
+    assert config.search_route.primary_model == "google/gemma-3-27b-it:free"
+    assert config.evaluate_route.primary_model == "google/gemma-3-27b-it:free"
+    assert config.search_route.fallback_models == ("google/gemini-3.1-flash-lite-preview",)
+    assert config.evaluate_route.fallback_models == ("google/gemini-3.1-flash-lite-preview",)
+
+
+def test_openrouter_config_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    with pytest.raises(OpenRouterConfigurationError):
+        OpenRouterConfig.from_env()
+
+
+def test_build_provider_bundle_builds_openrouter_backend() -> None:
+    bundle = build_provider_bundle(
+        backend=ProviderBackend.OPENROUTER,
+        cassette_library_dir=CASSETTE_DIR,
+        openrouter_config=OpenRouterConfig(api_key="test-key"),
+    )
+
+    assert bundle.backend is ProviderBackend.OPENROUTER
+    assert bundle.search is not None
+    assert bundle.evaluate is not None
+
+
+def test_openrouter_request_includes_primary_and_fallback_models() -> None:
+    request_body = _build_openrouter_request(
+        route=OpenRouterModelRoute(
+            primary_model="google/gemma-3-27b-it:free",
+            fallback_models=("google/gemini-3.1-flash-lite-preview",),
+        ),
+        messages=[{"role": "user", "content": "hello"}],
+        max_tokens=100,
+    )
+
+    assert request_body["model"] == "google/gemma-3-27b-it:free"
+    assert request_body["models"] == [
+        "google/gemma-3-27b-it:free",
+        "google/gemini-3.1-flash-lite-preview",
+    ]
+    assert request_body["temperature"] == 0
+
+
+def test_openrouter_response_parser_extracts_json_from_code_fence() -> None:
+    response = {
+        "choices": [
+            {
+                "message": {
+                    "content": '```json\n{"status":"pass","score":0.9,"rationale":"ok","missing_constraints":[],"next_query_hint":null}\n```'
+                }
+            }
+        ]
+    }
+
+    payload = _parse_response_content_as_json(response)
+
+    assert payload["status"] == "pass"
+    assert payload["score"] == 0.9
+
+
+def test_openrouter_response_parser_rejects_non_json_content() -> None:
+    response = {
+        "choices": [
+            {
+                "message": {
+                    "content": "This is not JSON."
+                }
+            }
+        ]
+    }
+
+    with pytest.raises(OpenRouterResponseError):
+        _parse_response_content_as_json(response)
+
+
+def test_openrouter_live_providers_replay_or_record_once() -> None:
+    scenario = build_synthetic_failure_then_refine_scenario()
+    search_cassette = CASSETTE_DIR / f"{scenario.scenario_id}/openrouter_search_iteration_0.yaml"
+    evaluate_cassette = CASSETTE_DIR / f"{scenario.scenario_id}/openrouter_evaluate_iteration_0.yaml"
+    should_record = os.getenv(LIVE_RECORD_ENV) == "1"
+    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+
+    if should_record and not api_key:
+        pytest.skip(f"{LIVE_RECORD_ENV}=1 requires OPENROUTER_API_KEY.")
+    if should_record:
+        _remove_file_if_present(search_cassette)
+        _remove_file_if_present(evaluate_cassette)
+    if not should_record and (not search_cassette.exists() or not evaluate_cassette.exists()):
+        pytest.skip(
+            "OpenRouter live fixtures are absent. Set "
+            f"{LIVE_RECORD_ENV}=1 with OPENROUTER_API_KEY to record them once."
+        )
+
+    config = OpenRouterConfig(
+        api_key=api_key or "test-openrouter-key",
+        search_route=OpenRouterModelRoute(primary_model="google/gemma-3-27b-it:free"),
+        evaluate_route=OpenRouterModelRoute(primary_model="google/gemma-3-27b-it:free"),
+        record_mode="once" if should_record else "none",
+    )
+    bundle = build_provider_bundle(
+        backend=ProviderBackend.OPENROUTER,
+        cassette_library_dir=CASSETTE_DIR,
+        retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=20.0),
+        openrouter_config=config,
+    )
+
+    try:
+        evidence = bundle.search.search(
+            SearchRequest(
+                scenario_id=scenario.scenario_id,
+                objective=scenario.objective,
+                query_text=scenario.initial_query,
+                constraints=scenario.base_constraints,
+                iteration=0,
+            )
+        )
+        evaluation = bundle.evaluate.evaluate(
+            objective=scenario.objective,
+            evidence=evidence,
+            active_constraints=scenario.base_constraints,
+            iteration=0,
+        )
+    except OpenRouterRateLimitError as exc:
+        _remove_file_if_present(search_cassette)
+        _remove_file_if_present(evaluate_cassette)
+        pytest.skip(f"OpenRouter rate-limited the live fixture capture: {exc}")
+
+    assert evidence
+    assert all(item.source_uri.startswith("openrouter://") for item in evidence)
+    assert evaluation.status in {EvaluationStatus.PASS, EvaluationStatus.REFINE}
+
+
+def _remove_file_if_present(path: Path) -> None:
+    if path.exists():
+        path.unlink()
