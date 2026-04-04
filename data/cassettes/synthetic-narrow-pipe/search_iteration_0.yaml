@@ -1,0 +1,28 @@
+interactions:
+- request:
+    body: '{"scenario_id": "synthetic-narrow-pipe", "objective": "Explain why the synthetic pipeline bottleneck occurs and how refinement resolves it.", "query_text": "Find evidence about a synthetic pipeline bottleneck.", "constraints": ["identify the bottleneck", "show why the first pass is insufficient"], "iteration": 0}'
+    headers:
+      Accept:
+      - '*/*'
+      Accept-Encoding:
+      - gzip, deflate
+      Connection:
+      - keep-alive
+      Content-Length:
+      - '290'
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.33.1
+    method: POST
+    uri: https://synthetic.provider.test/search/synthetic-narrow-pipe/0
+  response:
+    body:
+      string: '{"evidence": [{"evidence_id": "ev-0", "title": "Synthetic bottleneck overview", "summary": "The first search result identifies a bottleneck but does not include mitigation detail.", "source_uri": "cassette://synthetic/search/0", "supports_constraints": ["identify the bottleneck"], "quality_score": 0.55}]}'
+    headers:
+      Content-Type:
+      - application/json
+    status:
+      code: 200
+      message: OK
+version: 1

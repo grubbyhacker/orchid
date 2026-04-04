@@ -1,0 +1,28 @@
+interactions:
+- request:
+    body: '{"objective": "Explain why the synthetic pipeline bottleneck occurs and how refinement resolves it.", "active_constraints": ["identify the bottleneck", "show why the first pass is insufficient", "include mitigation details and concrete resolution evidence"], "iteration": 1, "evidence": [{"evidence_id": "ev-1", "title": "Synthetic bottleneck mitigation", "summary": "The refined search result explains the missing mitigation details and shows the resolution path.", "source_uri": "cassette://synthetic/search/1", "supports_constraints": ["identify the bottleneck", "show why the first pass is insufficient", "include mitigation details and concrete resolution evidence"], "quality_score": 0.93}]}'
+    headers:
+      Accept:
+      - '*/*'
+      Accept-Encoding:
+      - gzip, deflate
+      Connection:
+      - keep-alive
+      Content-Length:
+      - '702'
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.33.1
+    method: POST
+    uri: https://synthetic.provider.test/evaluate/synthetic-narrow-pipe/1
+  response:
+    body:
+      string: '{"status": "pass", "score": 0.92, "rationale": "The refined evidence explains both the bottleneck and the mitigation path.", "missing_constraints": [], "next_query_hint": null}'
+    headers:
+      Content-Type:
+      - application/json
+    status:
+      code: 200
+      message: OK
+version: 1
