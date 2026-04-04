@@ -28,18 +28,19 @@
 - Added an end-to-end writer test from graph result to Markdown artifact
 - Verified the current suite passes with `10 passed`
 - Removed Semantic Kernel from the design in favor of a plain typed Python writer boundary
+- Added a file-backed LangGraph checkpoint saver for repository-local persistence
+- Extended graph coverage to prove interrupt/resume across a fresh saver instance
 
 ### Current Focus
 
-- Milestone 1 is complete
-- Next milestone: durable checkpointing, then live provider integration
+- Milestone 2 is complete
+- Next milestone: live provider integration after the replayable checkpointed path
 
 ### Next Steps
 
-1. Add LangGraph checkpoint persistence and resume behavior
-2. Keep the current typed writer boundary and refine it only if the report contract expands
-3. Add OpenRouter-backed live provider integration after checkpointing and replay-first local workflows are stable
-4. Keep all new tests replay-first and narrowly scoped
+1. Keep the current typed writer boundary and refine it only if the report contract expands
+2. Add OpenRouter-backed live provider integration after checkpointing and replay-first local workflows are stable
+3. Keep all new tests replay-first and narrowly scoped
 
 ### Risks / Open Constraints
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from orchid.providers.contracts import EvaluateProvider, SearchProvider
@@ -42,6 +43,7 @@ def build_research_graph(
     *,
     search_provider: SearchProvider,
     evaluate_provider: EvaluateProvider,
+    checkpointer: BaseCheckpointSaver | None = None,
 ):
     graph = StateGraph(ResearchGraphState)
 
@@ -110,5 +112,4 @@ def build_research_graph(
     graph.add_edge("refine", "search")
     graph.add_edge("finalize", END)
 
-    return graph.compile()
-
+    return graph.compile(checkpointer=checkpointer)
