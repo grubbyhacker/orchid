@@ -30,16 +30,20 @@
 - Removed Semantic Kernel from the design in favor of a plain typed Python writer boundary
 - Added a file-backed LangGraph checkpoint saver for repository-local persistence
 - Extended graph coverage to prove interrupt/resume across a fresh saver instance
+- Added a Chroma-backed evidence store with deterministic local embeddings
+- Wired the research graph to optionally persist search evidence into Chroma
+- Added persistence tests covering fresh-client Chroma reloads and graph-driven writes
+- Verified the expanded suite passes with `13 passed`
 
 ### Current Focus
 
-- Milestone 2 is complete
-- Next milestone: live provider integration after the replayable checkpointed path
+- Milestone 3 is complete
+- Next milestone: OpenRouter-backed live provider integration
 
 ### Next Steps
 
 1. Keep the current typed writer boundary and refine it only if the report contract expands
-2. Add OpenRouter-backed live provider integration after checkpointing and replay-first local workflows are stable
+2. Add OpenRouter-backed live provider integration after checkpointing and Chroma-backed local workflows are stable
 3. Keep all new tests replay-first and narrowly scoped
 
 ### Risks / Open Constraints
@@ -48,3 +52,4 @@
 - Milestone 1 should avoid dependency on live APIs or broad infrastructure work
 - Python runtime in the current environment is `3.10.12`, so the package floor was adjusted to `>=3.10`
 - OpenRouter is not needed yet because the implementation is still running entirely on synthetic cassette-backed providers
+- Chroma is pinned at `1.5.5` and currently exercised with a deterministic local embedding function to keep persistence tests replayable and offline

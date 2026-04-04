@@ -13,6 +13,7 @@ from orchid.research.contracts import (
     ResearchScenario,
     SearchRequest,
 )
+from orchid.research.memory import ChromaEvidenceStore
 
 
 class ResearchGraphState(TypedDict):
@@ -44,6 +45,7 @@ def build_research_graph(
     search_provider: SearchProvider,
     evaluate_provider: EvaluateProvider,
     checkpointer: BaseCheckpointSaver | None = None,
+    evidence_store: ChromaEvidenceStore | None = None,
 ):
     graph = StateGraph(ResearchGraphState)
 
@@ -58,6 +60,13 @@ def build_research_graph(
                 iteration=state["iteration"],
             )
         )
+        if evidence_store is not None:
+            evidence_store.store_search_results(
+                scenario_id=scenario.scenario_id,
+                iteration=state["iteration"],
+                query_text=state["active_query"],
+                evidence=evidence,
+            )
         return {"evidence": evidence}
 
     def evaluate_node(state: ResearchGraphState) -> dict[str, object]:
