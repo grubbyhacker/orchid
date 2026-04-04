@@ -34,22 +34,40 @@
 - Wired the research graph to optionally persist search evidence into Chroma
 - Added persistence tests covering fresh-client Chroma reloads and graph-driven writes
 - Verified the expanded suite passes with `13 passed`
+- Added an OpenRouter-backed live provider path for `search` and `evaluate`
+- Read OpenRouter credentials from `OPENROUTER_API_KEY`
+- Added config-driven model routing with a free primary model and paid fallback model
+- Added typed runtime configuration for provider, execution, and storage settings
+- Added a runtime bootstrap entrypoint that builds providers, checkpointing, Chroma, and report output from one config object
+- Added narrow optional OpenRouter cassette capture guarded by an explicit opt-in flag
+- Verified OpenRouter live fixtures can be captured and replayed without affecting the default offline test path
+- Clarified rate-limit behavior so `429` responses fail fast without retry fanout
+- Verified the expanded suite passes with `25 passed`
+- Formalized the Milestone 5 retrieval safety policy around replay-first execution, live opt-in, domain allowlists, and Google/YouTube default blocks
+- Added a replay-first retrieval backend that only fetches explicit seed URLs and carries source provenance on evidence records
+- Added per-domain retrieval budgets for request count, delay, redirects, and response size, with fail-closed handling for `429` and challenge pages
+- Added deterministic retrieval cassettes and tests covering safe replay, blocked domains, request-budget exhaustion, and no-match failures
+- Verified the expanded suite passes with `30 passed`
 
 ### Current Focus
 
-- Milestone 3 is complete
-- Next milestone: OpenRouter-backed live provider integration
+- Milestone 5 retrieval safety and source-backed search are implemented
+- Next focus: provenance-aware evaluation and writing
 
 ### Next Steps
 
-1. Keep the current typed writer boundary and refine it only if the report contract expands
-2. Add OpenRouter-backed live provider integration after checkpointing and Chroma-backed local workflows are stable
-3. Keep all new tests replay-first and narrowly scoped
+1. Extend the evidence, evaluation, and writer contracts so final reports can cite concrete sources and expose unresolved gaps
+2. Decide whether the retrieval path should remain seed-URL-first or add a similarly safe discovery layer under the same allowlist and rate-limit policy
+3. Finish with a narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
 
 ### Risks / Open Constraints
 
 - Tooling remains intentionally minimal until the implementation shape hardens
 - Milestone 1 should avoid dependency on live APIs or broad infrastructure work
 - Python runtime in the current environment is `3.10.12`, so the package floor was adjusted to `>=3.10`
-- OpenRouter is not needed yet because the implementation is still running entirely on synthetic cassette-backed providers
+- The current OpenRouter `search` path is live and replayable, but it is still LLM-generated evidence rather than grounded external retrieval
 - Chroma is pinned at `1.5.5` and currently exercised with a deterministic local embedding function to keep persistence tests replayable and offline
+- The agreed runtime contract for milestone 4 is `OPENROUTER_API_KEY`; Docker Secrets can be used as the source in containers if startup maps the secret into that environment variable
+- The runtime config currently defaults checkpoints and Chroma to enabled; that should remain an explicit product decision as the app surface grows
+- Retrieval safety now depends on keeping live mode opt-in and domain allowlists narrow; broad web discovery remains intentionally disabled by default
+- Report credibility is still limited by the absence of first-class source citations and provenance-aware output contracts

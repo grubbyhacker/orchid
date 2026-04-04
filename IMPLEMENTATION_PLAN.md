@@ -44,6 +44,78 @@ Add Chroma after replayable orchestration and writer flow are stable.
 
 Add a live OpenRouter-backed provider implementation only after the replayable synthetic path, checkpointing, and local review loop are stable.
 
+Current implementation status:
+
+- OpenRouter-backed `search` and `evaluate` providers are implemented
+- `OPENROUTER_API_KEY` is the runtime auth contract
+- model routing is config-driven per provider role
+- runtime boot now flows through a typed `AppRuntimeConfig`
+- narrow optional live fixtures are recorded behind an explicit opt-in flag
+- default test and development behavior remains replay-first
+
+### Milestone 5: Grounded Retrieval
+
+Replace the current LLM-generated pseudo-search path with true retrieval over external sources while preserving the existing graph shape and replay-first development loop.
+
+Milestone 5 safety policy:
+
+- retrieval remains offline/replay-first by default
+- live retrieval requires explicit opt-in
+- retrieval is limited to approved domains and explicit seed URLs
+- Google and YouTube domains are blocked by default
+- per-domain request budgets, inter-request delays, redirect limits, and byte limits are enforced locally
+- rate-limit or abuse signals fail closed rather than triggering retry fanout
+
+This milestone is complete when the repository has:
+
+- a retrieval-backed `search` provider that returns normalized evidence records from real sources
+- source metadata on each evidence record sufficient for traceable report citations
+- cassette-backed coverage for the retrieval boundary so default tests remain offline
+- narrow failure handling for empty, malformed, or low-signal retrieval results
+
+Acceptance criteria:
+
+- search results are grounded in retrievable external sources rather than model-invented evidence
+- evidence records preserve origin details such as URL, title, and retrieval timestamp or equivalent stable provenance
+- replay fixtures cover at least one end-to-end retrieval path and one bounded failure path
+- the existing refine loop still works without widening the research graph contract
+
+### Milestone 6: Provenance-Aware Evaluation And Writing
+
+Strengthen the evaluation and report boundary so final artifacts explain why the agent trusted the evidence it used and what constraints remained open.
+
+This milestone is complete when the repository has:
+
+- evaluation logic that reasons over source-backed evidence rather than only synthetic evidence text
+- a writer contract that emits citations or source references for every substantive claim section
+- explicit handling for unresolved gaps, conflicting evidence, or low-confidence outputs
+- deterministic tests for report structure and evidence-to-report lineage
+
+Acceptance criteria:
+
+- final Markdown reports include a source-oriented references section or inline citation mechanism
+- report output distinguishes supported conclusions from open questions or weak evidence
+- tests prove the writer only emits citations for evidence that is actually present in finalized state
+- the report contract remains typed and reviewable without introducing framework-heavy rendering
+
+### Milestone 7: Operator Surface And Final Hardening
+
+Add the narrow runtime surface needed to operate the project as a complete PoC and lock down the final quality bar.
+
+This milestone is complete when the repository has:
+
+- a minimal user-facing execution surface for running non-synthetic research inputs
+- clear environment/config documentation for replay, live retrieval, and output locations
+- final integration coverage for the supported offline path and a bounded optional live smoke path
+- repository-level cleanup so the project is easy to demo, review, and restart
+
+Acceptance criteria:
+
+- a maintainer can run the pipeline end to end against a non-synthetic objective without code changes
+- runtime controls for provider backend, persistence, and output paths are documented and exercised
+- offline replay remains the default development mode
+- the repo has a concise top-level README describing architecture, execution modes, and milestone status
+
 ### 1. Contracts And Skeleton
 
 Create the minimal package structure and typed contracts for:
@@ -128,9 +200,19 @@ Add a live OpenRouter-backed provider implementation only after the replayable s
 
 Acceptance criteria:
 
-- OpenRouter credentials are loaded from runtime secrets rather than hardcoded config
+- OpenRouter credentials are read from the `OPENROUTER_API_KEY` environment variable rather than hardcoded config
+- Docker deployments may source the key from Docker Secrets, but runtime startup must map that secret into `OPENROUTER_API_KEY`
 - model routing remains config-driven
+- runtime startup loads provider, execution, and storage settings from a typed config layer
+- runtime bootstrap builds providers, checkpointing, Chroma, and output paths from one config object
 - live-provider tests are narrow and optional, with replay/cassette capture protecting development loops
+- OpenRouter live tests default to offline replay and only record cassettes when explicitly enabled
+
+Implementation notes:
+
+- The current OpenRouter `search` provider is an LLM-backed evidence generator, not a grounded search engine integration
+- A future milestone should replace or augment that provider with true retrieval or tool-backed search while preserving the existing `SearchProvider` contract
+- The remaining milestones should prioritize grounded evidence quality and operator usability over additional orchestration complexity
 
 ## Non-Goals For Milestone 1
 
@@ -145,3 +227,4 @@ Acceptance criteria:
 - Progress is tracked in `PROGRESS.md`
 - Each commit should leave the repository in a runnable test state
 - External boundaries should remain replay-first to preserve momentum under API or credit failure
+- Runtime configuration should default to the safest offline/replayable path unless live behavior is explicitly enabled
