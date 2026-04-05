@@ -73,6 +73,7 @@ def build_research_graph(
     def evaluate_node(state: ResearchGraphState) -> dict[str, object]:
         scenario = state["scenario"]
         evaluation = evaluate_provider.evaluate(
+            scenario_id=scenario.scenario_id,
             objective=scenario.objective,
             evidence=state["evidence"],
             active_constraints=state["active_constraints"],

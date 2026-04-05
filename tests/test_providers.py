@@ -82,6 +82,7 @@ def test_synthetic_evaluate_provider_replays_manual_cassette() -> None:
         )
     )
     evaluation = bundle.evaluate.evaluate(
+        scenario_id=scenario.scenario_id,
         objective=scenario.objective,
         evidence=evidence,
         active_constraints=scenario.base_constraints,
@@ -394,6 +395,7 @@ def test_openrouter_live_providers_replay_or_record_once() -> None:
             )
         )
         evaluation = bundle.evaluate.evaluate(
+            scenario_id=scenario.scenario_id,
             objective=scenario.objective,
             evidence=evidence,
             active_constraints=scenario.base_constraints,

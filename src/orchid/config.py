@@ -28,6 +28,11 @@ def _read_csv_env(name: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
+def _looks_like_placeholder_secret(value: str) -> bool:
+    normalized = value.strip().lower()
+    return normalized in {"...", "your-api-key", "replace-me", "changeme", "example"}
+
+
 @dataclass(frozen=True, slots=True)
 class StorageRuntimeConfig:
     cassette_library_dir: Path = Path("data/cassettes")
@@ -65,6 +70,11 @@ class ProviderRuntimeConfig:
         if not api_key:
             raise OpenRouterConfigurationError(
                 "OPENROUTER_API_KEY is required for the OpenRouter backend."
+            )
+        if _looks_like_placeholder_secret(api_key):
+            raise OpenRouterConfigurationError(
+                "OPENROUTER_API_KEY looks like a placeholder value. "
+                "Set it to a real OpenRouter key before using the OpenRouter backend."
             )
         return OpenRouterConfig(
             api_key=api_key,

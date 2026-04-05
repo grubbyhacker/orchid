@@ -3,12 +3,12 @@
   "objective": "Explain what GitHub changed for Copilot cloud agent organization controls on April 3, 2026 and why the changes matter operationally.",
   "initial_query": "Find grounded evidence about GitHub Copilot cloud agent organization controls released on April 3, 2026.",
   "base_constraints": [
-    "identify the April 3 2026 change",
-    "explain runner controls",
-    "explain firewall controls",
-    "state why the changes matter operationally"
+    "April 3 2026",
+    "organization runner controls",
+    "organization firewall settings",
+    "configure runner for coding agent"
   ],
-  "expected_refinement": "add corroborating operational details from GitHub Docs",
+  "expected_refinement": "add corroborating details from GitHub Docs",
   "success_threshold": 0.8,
   "seed_urls": [
     "https://github.blog/changelog/2026-04-03-organization-runner-controls-for-copilot-cloud-agent",

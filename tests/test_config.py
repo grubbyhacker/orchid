@@ -130,3 +130,13 @@ def test_openrouter_runtime_config_requires_api_key(monkeypatch) -> None:
 
     with pytest.raises(OpenRouterConfigurationError):
         build_provider_bundle(runtime_config=AppRuntimeConfig.from_env())
+
+
+def test_openrouter_runtime_config_rejects_placeholder_api_key(monkeypatch) -> None:
+    monkeypatch.setenv("ORCHID_PROVIDER_BACKEND", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "...")
+
+    with pytest.raises(OpenRouterConfigurationError) as exc_info:
+        build_provider_bundle(runtime_config=AppRuntimeConfig.from_env())
+
+    assert "placeholder value" in str(exc_info.value)

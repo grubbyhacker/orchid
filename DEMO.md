@@ -64,6 +64,7 @@ What to point out:
 - console logs should show `retrieval record fetch ...` on first capture
 - the seed URLs are official GitHub sources
 - the evidence ledger prints real URLs, domains, and retrieval timestamps
+- this demo scenario uses literal source-backed constraint phrases so the retrieval matcher can terminate without runaway refinement
 
 ## Step 3: Offline Replay
 

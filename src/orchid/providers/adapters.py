@@ -541,6 +541,7 @@ class SyntheticEvaluateProvider:
     def evaluate(
         self,
         *,
+        scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
         active_constraints: tuple[str, ...],
@@ -563,9 +564,9 @@ class SyntheticEvaluateProvider:
             ],
         }
         response = self.transport.request_json(
-            cassette_name=f"synthetic-narrow-pipe/evaluate_iteration_{iteration}.yaml",
+            cassette_name=f"{scenario_id}/evaluate_iteration_{iteration}.yaml",
             method="POST",
-            url=f"https://synthetic.provider.test/evaluate/synthetic-narrow-pipe/{iteration}",
+            url=f"https://synthetic.provider.test/evaluate/{scenario_id}/{iteration}",
             payload=payload,
         )
         return EvaluationResult(
@@ -632,12 +633,13 @@ class ConstraintCoverageEvaluateProvider:
     def evaluate(
         self,
         *,
+        scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:
-        del objective, iteration
+        del scenario_id, objective, iteration
         covered = {
             constraint
             for item in evidence
@@ -743,15 +745,14 @@ class OpenRouterEvaluateProvider:
     def evaluate(
         self,
         *,
+        scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:
         response = self.transport.request_json(
-            cassette_name=(
-                f"synthetic-narrow-pipe/openrouter_evaluate_iteration_{iteration}.yaml"
-            ),
+            cassette_name=f"{scenario_id}/openrouter_evaluate_iteration_{iteration}.yaml",
             body=_build_openrouter_request(
                 route=self.route,
                 messages=[

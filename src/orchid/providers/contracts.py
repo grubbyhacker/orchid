@@ -27,6 +27,7 @@ class EvaluateProvider(Protocol):
     def evaluate(
         self,
         *,
+        scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
         active_constraints: tuple[str, ...],
@@ -40,4 +41,3 @@ class WriterProvider(Protocol):
 
     def write_report(self, writer_input: WriterInput) -> MarkdownReport:
         ...
-
