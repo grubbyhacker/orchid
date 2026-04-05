@@ -48,6 +48,11 @@
 - Added per-domain retrieval budgets for request count, delay, redirects, and response size, with fail-closed handling for `429` and challenge pages
 - Added deterministic retrieval cassettes and tests covering safe replay, blocked domains, request-budget exhaustion, and no-match failures
 - Verified the expanded suite passes with `30 passed`
+- Added a minimal demo runner and comparison guide for abridged, grounded, and replayed research runs
+- Hardened evaluator cassette naming so non-synthetic demo scenarios do not collide with synthetic fixtures
+- Added config validation to reject placeholder OpenRouter API key values before provider startup
+- Tightened the demo scenario constraints to use literal source-backed phrases after the first live retrieval run exposed matcher drift and runaway refinement
+- Confirmed the full grounding demo succeeds live and via replay once the scenario-specific retrieval budgets are set appropriately
 
 ### Current Focus
 
@@ -57,8 +62,9 @@
 ### Next Steps
 
 1. Extend the evidence, evaluation, and writer contracts so final reports can cite concrete sources and expose unresolved gaps
-2. Decide whether the retrieval path should remain seed-URL-first or add a similarly safe discovery layer under the same allowlist and rate-limit policy
-3. Finish with a narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
+2. Improve retrieval-side matching or evaluation so demo and production scenarios can express semantic constraints without depending on literal phrase overlap
+3. Decide whether the retrieval path should remain seed-URL-first or add a similarly safe discovery layer under the same allowlist and rate-limit policy
+4. Finish with a narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
 
 ### Risks / Open Constraints
 
@@ -70,4 +76,6 @@
 - The agreed runtime contract for milestone 4 is `OPENROUTER_API_KEY`; Docker Secrets can be used as the source in containers if startup maps the secret into that environment variable
 - The runtime config currently defaults checkpoints and Chroma to enabled; that should remain an explicit product decision as the app surface grows
 - Retrieval safety now depends on keeping live mode opt-in and domain allowlists narrow; broad web discovery remains intentionally disabled by default
+- Retrieval demos can still fail closed for legitimate reasons if byte budgets or per-domain request caps are undersized for the selected scenario
+- The current retrieval matcher is intentionally simple and benefits from literal, source-backed constraints; richer semantic matching remains future work
 - Report credibility is still limited by the absence of first-class source citations and provenance-aware output contracts

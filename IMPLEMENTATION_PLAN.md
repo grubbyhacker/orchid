@@ -66,6 +66,14 @@ Milestone 5 safety policy:
 - per-domain request budgets, inter-request delays, redirect limits, and byte limits are enforced locally
 - rate-limit or abuse signals fail closed rather than triggering retry fanout
 
+Milestone 5 implementation lessons from the first live demo:
+
+- demo scenarios should use literal source-backed constraint phrases until retrieval-side semantic matching improves
+- retrieval budgets must be sized for the graph shape, not just one fetch, because refinement loops can revisit the same approved domain
+- scenario-specific cassette naming is mandatory for both search and evaluation paths to avoid fixture collisions across demos
+- placeholder secret values should fail at config load time rather than surfacing later as provider errors
+- large approved documentation pages may require scenario-specific byte-budget overrides even when the policy is otherwise correct
+
 This milestone is complete when the repository has:
 
 - a retrieval-backed `search` provider that returns normalized evidence records from real sources
@@ -79,6 +87,7 @@ Acceptance criteria:
 - evidence records preserve origin details such as URL, title, and retrieval timestamp or equivalent stable provenance
 - replay fixtures cover at least one end-to-end retrieval path and one bounded failure path
 - the existing refine loop still works without widening the research graph contract
+- the demo path is documented with safe-but-sufficient retrieval budgets for the selected scenario
 
 ### Milestone 6: Provenance-Aware Evaluation And Writing
 

@@ -33,6 +33,7 @@ The project runs within a single **Docker container** hosted in **WSL**, with st
 Important current limitation:
 
 * **"Search" is not yet grounded retrieval.** In the synthetic backend, search replays fixed cassette responses. In the OpenRouter backend, search currently asks a model to generate evidence-shaped JSON. That validates provider plumbing and live integration, but it is not the same as true tool-backed web search or retrieval over external sources.
+* **Constraint matching is still intentionally simple.** The current retrieval path works best when scenarios use literal, source-backed phrases. A future milestone should improve semantic matching so richer constraints do not depend on exact textual overlap.
 
 Planned finish sequence:
 
@@ -52,6 +53,7 @@ This project isn't just about "making it work"; it's about **operational excelle
 * **Optimization:** "The agent's primary task is to identify its own 'Narrow Pipe.' Today that means reasoning over evidence records and refinement hints. A future retrieval milestone can make the search stage truly grounded."
 * **Closure Strategy:** "After milestone 4, the remaining work is intentionally narrow: make evidence grounded, make outputs traceable, then harden the runtime surface for demos and review."
 * **Safety Posture:** "The retriever is designed to fail closed. It only touches explicit seed URLs on approved domains, applies per-domain request budgets and delays, and blocks Google/YouTube by default to avoid risky traffic patterns."
+* **Demo Lesson:** "The first live grounding demo showed that orchestration alone is not enough; scenario phrasing, scenario-specific fixtures, and budget sizing all affect whether grounded retrieval terminates cleanly."
 
 ### ---
 
