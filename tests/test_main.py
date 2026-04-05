@@ -294,7 +294,7 @@ def test_run_demo_script_runs_replay_demo_from_scenario_file(tmp_path: Path) -> 
     assert result.returncode == 0, result.stderr
     assert "orchid demo mode=replay" in result.stdout
     assert "allowed_domains=github.blog,docs.github.com" in result.stdout
-    assert "max_requests=2" in result.stdout
+    assert "max_requests=4" in result.stdout
     assert "Evidence ledger:" in result.stdout
 
     report_path = output_dir / "github-copilot-cloud-agent-controls-2026-04-03.md"

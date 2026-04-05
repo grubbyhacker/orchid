@@ -114,6 +114,8 @@ That is a useful product boundary and keeps the system understandable. It also a
 
 ## Execution Modes
 
+Common operator flows are exposed through `make help`, `make test`, `make demo`, and `make demo-live`.
+
 ### 1. Default Synthetic Run
 
 ```bash
@@ -157,7 +159,22 @@ PYTHONPATH=src python3 -m orchid.main \
 
 ### 4. Demo Wrapper
 
-For repeated experimentation, use the repo wrapper instead of rebuilding the retrieval command by hand:
+For repeated experimentation, prefer the `Makefile` targets:
+
+```bash
+make demo
+make demo-live
+```
+
+They wrap the repo demo script with sensible defaults. You can override the scenario file or allowlist at invocation time:
+
+```bash
+make demo \
+  SCENARIO_FILE=demo/github-copilot-cloud-agent-controls-2026-04-03.json \
+  ALLOWED_DOMAINS=github.blog,docs.github.com
+```
+
+The underlying wrapper is still available if you want the full flag surface directly:
 
 ```bash
 scripts/run_demo.sh \
@@ -177,7 +194,7 @@ scripts/run_demo.sh \
   --show-evidence-ledger
 ```
 
-Start from [scenario-template.json](/home/roger/src/orchid/demo/scenario-template.json#L1) for ad hoc topics.
+Start from `demo/scenario-template.json` for ad hoc topics.
 
 ## Runtime Controls
 
@@ -221,7 +238,7 @@ Retrieval safety defaults:
 ## Testing
 
 ```bash
-PYTHONPATH=src pytest
+make test
 ```
 
 The suite keeps offline replay as the default path. Optional live smoke coverage exists for OpenRouter cassette capture and replay when explicitly enabled.
@@ -236,4 +253,4 @@ The suite keeps offline replay as the default path. Optional live smoke coverage
 - M6: provenance-aware evaluation and writing complete
 - M7: operator surface and final hardening complete
 
-See [IMPLEMENTATION_PLAN.md](/home/roger/src/orchid/IMPLEMENTATION_PLAN.md), [PROGRESS.md](/home/roger/src/orchid/PROGRESS.md), and [DEMO.md](/home/roger/src/orchid/DEMO.md) for the project narrative and demo flow.
+See `IMPLEMENTATION_PLAN.md`, `PROGRESS.md`, and `demo/README.md` for the project narrative, status, and demo scenarios.

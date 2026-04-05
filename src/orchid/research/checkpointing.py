@@ -13,6 +13,11 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 CHECKPOINT_ALLOWLIST = (
     ("orchid.research.contracts", "ResearchScenario"),
     ("orchid.research.contracts", "EvidenceRecord"),
+    ("orchid.research.contracts", "MemoryHit"),
+    ("orchid.research.contracts", "EvidenceCitation"),
+    ("orchid.research.contracts", "ProvenanceFinding"),
+    ("orchid.research.contracts", "UnresolvedGap"),
+    ("orchid.research.contracts", "EvidenceConflict"),
     ("orchid.research.contracts", "EvaluationStatus"),
     ("orchid.research.contracts", "EvaluationResult"),
 )

@@ -16,7 +16,7 @@ Options:
   --output-dir PATH            Report output directory. Default: outputs
   --checkpoint-path PATH       Checkpoint file path. Default: data/checkpoints/checkpoints.pkl
   --chroma-dir PATH            Chroma directory. Default: data/chroma
-  --max-requests N             Max requests per domain. Default: derived from seed URLs
+  --max-requests N             Max requests per domain. Default: 2x the seed URL count on the busiest domain
   --max-pages N                Max pages per run. Default: 3
   --max-bytes N                Max bytes per page. Default: 600000
   --min-interval SECONDS       Min interval between requests. Default: 2.0 for live, 0.0 for replay
@@ -189,7 +189,7 @@ for url in payload.get("seed_urls", []):
     if domain:
         counts[domain] += 1
 
-print(max(counts.values(), default=2))
+print(max(max(counts.values(), default=1) * 2, 2))
 PY
 )"
 fi
