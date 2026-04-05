@@ -48,6 +48,11 @@ class ExecutionRuntimeConfig:
     record_openrouter_cassettes: bool = False
     enable_checkpoints: bool = True
     enable_chroma: bool = True
+    enable_memory_recall: bool = True
+    memory_recall_limit: int = 3
+    memory_similarity_threshold: float = 0.3
+    memory_current_evidence_weight: float = 0.75
+    memory_prior_evidence_weight: float = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +183,22 @@ class AppRuntimeConfig:
                 enable_chroma=_read_bool(
                     "ORCHID_ENABLE_CHROMA",
                     default=True,
+                ),
+                enable_memory_recall=_read_bool(
+                    "ORCHID_ENABLE_MEMORY_RECALL",
+                    default=True,
+                ),
+                memory_recall_limit=int(
+                    os.getenv("ORCHID_MEMORY_RECALL_LIMIT", "3")
+                ),
+                memory_similarity_threshold=float(
+                    os.getenv("ORCHID_MEMORY_SIMILARITY_THRESHOLD", "0.3")
+                ),
+                memory_current_evidence_weight=float(
+                    os.getenv("ORCHID_MEMORY_CURRENT_EVIDENCE_WEIGHT", "0.75")
+                ),
+                memory_prior_evidence_weight=float(
+                    os.getenv("ORCHID_MEMORY_PRIOR_EVIDENCE_WEIGHT", "0.25")
                 ),
             ),
             storage=StorageRuntimeConfig(

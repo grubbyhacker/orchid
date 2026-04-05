@@ -10,6 +10,7 @@ from orchid.research.contracts import (
     EvaluationStatus,
     EvidenceRecord,
     EvaluationResult,
+    MemoryHit,
     ResearchScenario,
     SearchRequest,
 )
@@ -22,6 +23,7 @@ class ResearchGraphState(TypedDict):
     active_constraints: tuple[str, ...]
     iteration: int
     evidence: list[EvidenceRecord]
+    recalled_memory: list[MemoryHit]
     evaluations: list[EvaluationResult]
     refinement_history: list[str]
     finalized: bool
@@ -34,6 +36,7 @@ def build_initial_graph_state(scenario: ResearchScenario) -> ResearchGraphState:
         "active_constraints": scenario.base_constraints,
         "iteration": 0,
         "evidence": [],
+        "recalled_memory": [],
         "evaluations": [],
         "refinement_history": [],
         "finalized": False,
@@ -46,6 +49,7 @@ def build_research_graph(
     evaluate_provider: EvaluateProvider,
     checkpointer: BaseCheckpointSaver | None = None,
     evidence_store: ChromaEvidenceStore | None = None,
+    enable_memory_recall: bool = True,
 ):
     graph = StateGraph(ResearchGraphState)
 
@@ -61,6 +65,7 @@ def build_research_graph(
                 seed_urls=scenario.seed_urls,
             )
         )
+        recalled_memory: list[MemoryHit] = []
         if evidence_store is not None:
             evidence_store.store_search_results(
                 scenario_id=scenario.scenario_id,
@@ -68,7 +73,17 @@ def build_research_graph(
                 query_text=state["active_query"],
                 evidence=evidence,
             )
-        return {"evidence": evidence}
+            if enable_memory_recall and evidence_store.has_evidence(
+                scenario_id=scenario.scenario_id
+            ):
+                recalled_memory = evidence_store.recall_relevant_evidence(
+                    scenario_id=scenario.scenario_id,
+                    query_text=state["active_query"],
+                    active_constraints=state["active_constraints"],
+                    iteration=state["iteration"],
+                    exclude_evidence_ids=tuple(item.evidence_id for item in evidence),
+                )
+        return {"evidence": evidence, "recalled_memory": recalled_memory}
 
     def evaluate_node(state: ResearchGraphState) -> dict[str, object]:
         scenario = state["scenario"]
@@ -76,6 +91,7 @@ def build_research_graph(
             scenario_id=scenario.scenario_id,
             objective=scenario.objective,
             evidence=state["evidence"],
+            memory_hits=state["recalled_memory"],
             active_constraints=state["active_constraints"],
             iteration=state["iteration"],
         )
@@ -93,6 +109,7 @@ def build_research_graph(
             "active_query": f"{state['active_query']} | {refinement_hint}",
             "active_constraints": merged_constraints,
             "iteration": state["iteration"] + 1,
+            "recalled_memory": [],
             "refinement_history": [*state["refinement_history"], refinement_hint],
         }
 

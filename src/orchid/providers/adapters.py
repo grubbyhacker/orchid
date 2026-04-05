@@ -22,6 +22,7 @@ from orchid.research.contracts import (
     EvaluationResult,
     EvaluationStatus,
     EvidenceRecord,
+    MemoryHit,
     ProvenanceFinding,
     SearchRequest,
     UnresolvedGap,
@@ -498,7 +499,18 @@ def build_provider_bundle(
         return ProviderBundle(
             backend=backend,
             search=RetrievalSearchProvider(transport=transport),
-            evaluate=ConstraintCoverageEvaluateProvider(),
+            evaluate=ConstraintCoverageEvaluateProvider(
+                current_evidence_weight=(
+                    runtime_config.execution.memory_current_evidence_weight
+                    if runtime_config is not None
+                    else 0.75
+                ),
+                prior_evidence_weight=(
+                    runtime_config.execution.memory_prior_evidence_weight
+                    if runtime_config is not None
+                    else 0.25
+                ),
+            ),
         )
 
     raise NotImplementedError(f"Backend '{backend.value}' is not implemented yet.")
@@ -548,9 +560,11 @@ class SyntheticEvaluateProvider:
         scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
+        memory_hits: list[MemoryHit] | None = None,
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:
+        del memory_hits
         payload = {
             "objective": objective,
             "active_constraints": list(active_constraints),
@@ -648,71 +662,161 @@ class RetrievalSearchProvider:
 
 @dataclass(frozen=True, slots=True)
 class ConstraintCoverageEvaluateProvider:
+    current_evidence_weight: float = 0.75
+    prior_evidence_weight: float = 0.25
+
     def evaluate(
         self,
         *,
         scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
+        memory_hits: list[MemoryHit] | None = None,
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:
         del scenario_id, objective, iteration
+        memory_hits = memory_hits or []
         covered = {
             constraint
             for item in evidence
             for constraint in item.supports_constraints
             if constraint in active_constraints
         }
-        missing_constraints = tuple(
-            constraint for constraint in active_constraints if constraint not in covered
-        )
+        memory_covered = {
+            constraint
+            for hit in memory_hits
+            for constraint in hit.evidence.supports_constraints
+            if constraint in active_constraints
+        }
+
+        supported_constraints: list[str] = []
+        memory_supported_constraints: list[str] = []
+        weak_memory_constraints: list[str] = []
+        missing_constraints: list[str] = []
+
+        for constraint in active_constraints:
+            current_strength = _constraint_strength_from_evidence(
+                evidence=evidence,
+                constraint=constraint,
+            )
+            memory_strength = _constraint_strength_from_memory(
+                memory_hits=memory_hits,
+                constraint=constraint,
+            )
+            blended_strength = (
+                current_strength * self.current_evidence_weight
+                + memory_strength * self.prior_evidence_weight
+            )
+
+            if current_strength >= 0.55:
+                supported_constraints.append(constraint)
+                continue
+            if (blended_strength >= 0.55 and memory_strength >= 0.6) or memory_strength >= 0.85:
+                memory_supported_constraints.append(constraint)
+                continue
+            if memory_strength >= 0.35:
+                weak_memory_constraints.append(constraint)
+                continue
+            missing_constraints.append(constraint)
+
+        all_missing = tuple([*missing_constraints, *weak_memory_constraints])
         average_quality = (
             sum(item.quality_score for item in evidence) / len(evidence) if evidence else 0.0
         )
-        coverage_ratio = (
-            len(covered) / len(active_constraints) if active_constraints else 1.0
+        memory_quality = (
+            sum(_memory_hit_strength(hit) for hit in memory_hits) / len(memory_hits)
+            if memory_hits
+            else 0.0
         )
-        score = round(((coverage_ratio * 0.7) + (average_quality * 0.3)), 3)
-        if missing_constraints:
-            missing_text = ", ".join(missing_constraints)
+        coverage_ratio = (
+            (len(supported_constraints) + len(memory_supported_constraints))
+            / len(active_constraints)
+            if active_constraints
+            else 1.0
+        )
+        score = round(
+            ((coverage_ratio * 0.6) + (average_quality * 0.25) + (memory_quality * 0.15)),
+            3,
+        )
+        if all_missing:
+            missing_text = ", ".join(all_missing)
             return EvaluationResult(
                 status=EvaluationStatus.REFINE,
                 score=score,
-                rationale=(
-                    "Retrieved evidence did not yet cover all active constraints. "
-                    f"Missing: {missing_text}."
+                rationale=_build_memory_aware_rationale(
+                    current_covered=covered,
+                    memory_covered=memory_covered,
+                    missing_constraints=tuple(missing_constraints),
+                    weak_memory_constraints=tuple(weak_memory_constraints),
                 ),
-                missing_constraints=missing_constraints,
+                missing_constraints=all_missing,
                 next_query_hint=f"find sources covering: {missing_text}",
                 supported_findings=_build_supported_findings(
                     evidence=evidence,
-                    active_constraints=active_constraints,
+                    active_constraints=tuple(supported_constraints),
                 ),
-                low_confidence_findings=_build_low_confidence_findings(evidence=evidence),
+                low_confidence_findings=_build_low_confidence_findings(
+                    evidence=evidence,
+                    memory_hits=memory_hits,
+                ),
                 unresolved_gaps=_build_unresolved_gaps(
                     evidence=evidence,
-                    missing_constraints=missing_constraints,
+                    missing_constraints=tuple(missing_constraints),
+                    weak_memory_constraints=tuple(weak_memory_constraints),
+                    memory_hits=memory_hits,
                 ),
                 conflicts=_build_conflicts(evidence=evidence),
                 open_questions=_build_open_questions(
                     active_constraints=active_constraints,
-                    missing_constraints=missing_constraints,
+                    missing_constraints=all_missing,
+                ),
+                memory_findings=_build_memory_findings(
+                    memory_hits=memory_hits,
+                    active_constraints=tuple(memory_supported_constraints),
+                ),
+                memory_summary=_build_memory_summary(
+                    memory_hits=memory_hits,
+                    supported_constraints=tuple(memory_supported_constraints),
+                ),
+                memory_conflicts=_build_memory_conflicts(
+                    evidence=evidence,
+                    memory_hits=memory_hits,
                 ),
             )
         return EvaluationResult(
             status=EvaluationStatus.PASS,
             score=score,
-            rationale="Retrieved evidence covered the active constraints with source-backed material.",
+            rationale=_build_memory_aware_rationale(
+                current_covered=covered,
+                memory_covered=memory_covered,
+                missing_constraints=(),
+                weak_memory_constraints=(),
+            ),
             missing_constraints=(),
             supported_findings=_build_supported_findings(
                 evidence=evidence,
-                active_constraints=active_constraints,
+                active_constraints=tuple(supported_constraints),
             ),
-            low_confidence_findings=_build_low_confidence_findings(evidence=evidence),
+            low_confidence_findings=_build_low_confidence_findings(
+                evidence=evidence,
+                memory_hits=memory_hits,
+            ),
             unresolved_gaps=(),
             conflicts=_build_conflicts(evidence=evidence),
             open_questions=(),
+            memory_findings=_build_memory_findings(
+                memory_hits=memory_hits,
+                active_constraints=tuple(memory_supported_constraints),
+            ),
+            memory_summary=_build_memory_summary(
+                memory_hits=memory_hits,
+                supported_constraints=tuple(memory_supported_constraints),
+            ),
+            memory_conflicts=_build_memory_conflicts(
+                evidence=evidence,
+                memory_hits=memory_hits,
+            ),
         )
 
 
@@ -788,9 +892,11 @@ class OpenRouterEvaluateProvider:
         scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
+        memory_hits: list[MemoryHit] | None = None,
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:
+        del memory_hits
         response = self.transport.request_json(
             cassette_name=f"{scenario_id}/openrouter_evaluate_iteration_{iteration}.yaml",
             body=_build_openrouter_request(
@@ -919,6 +1025,7 @@ def _build_supported_findings(
 def _build_low_confidence_findings(
     *,
     evidence: list[EvidenceRecord],
+    memory_hits: list[MemoryHit] | None = None,
 ) -> tuple[ProvenanceFinding, ...]:
     findings: list[ProvenanceFinding] = []
     for item in evidence:
@@ -939,6 +1046,26 @@ def _build_low_confidence_findings(
                 confidence_score=item.quality_score,
             )
         )
+    for hit in memory_hits or []:
+        confidence = round(_memory_hit_strength(hit), 3)
+        if confidence >= 0.7:
+            continue
+        findings.append(
+            ProvenanceFinding(
+                finding_id=f"memory-low-confidence-{hit.evidence.evidence_id}",
+                statement=(
+                    f"Recalled memory '{hit.evidence.title}' is relevant but not strong enough "
+                    "to replace fresh corroboration."
+                ),
+                citations=(
+                    EvidenceCitation(
+                        evidence_id=hit.evidence.evidence_id,
+                        note=f"memory distance={hit.distance:.3f}",
+                    ),
+                ),
+                confidence_score=confidence,
+            )
+        )
     return tuple(findings)
 
 
@@ -946,8 +1073,11 @@ def _build_unresolved_gaps(
     *,
     evidence: list[EvidenceRecord],
     missing_constraints: tuple[str, ...],
+    weak_memory_constraints: tuple[str, ...] = (),
+    memory_hits: list[MemoryHit] | None = None,
 ) -> tuple[UnresolvedGap, ...]:
-    if not missing_constraints:
+    combined_missing = tuple(dict.fromkeys([*missing_constraints, *weak_memory_constraints]))
+    if not combined_missing:
         return ()
     observed = sorted(
         {
@@ -957,16 +1087,28 @@ def _build_unresolved_gaps(
         }
     )
     evidence_context = ", ".join(observed) if observed else "no covered constraints"
-    return tuple(
-        UnresolvedGap(
-            constraint=constraint,
-            explanation=(
-                "The finalized evidence set does not yet cover this constraint. "
-                f"Observed coverage: {evidence_context}."
-            ),
+    memory_context = {
+        constraint
+        for hit in memory_hits or []
+        for constraint in hit.evidence.supports_constraints
+    }
+    gaps: list[UnresolvedGap] = []
+    for constraint in combined_missing:
+        explanation = (
+            "The finalized evidence set does not yet cover this constraint. "
+            f"Observed coverage: {evidence_context}."
         )
-        for constraint in missing_constraints
-    )
+        if constraint in memory_context:
+            explanation += (
+                " Prior memory suggests partial support, but fresh corroboration is still needed."
+            )
+        gaps.append(
+            UnresolvedGap(
+                constraint=constraint,
+                explanation=explanation,
+            )
+        )
+    return tuple(gaps)
 
 
 def _build_conflicts(
@@ -1007,6 +1149,148 @@ def _build_open_questions(
         for constraint in missing_constraints
         if constraint in active_constraints
     )
+
+
+def _build_memory_findings(
+    *,
+    memory_hits: list[MemoryHit],
+    active_constraints: tuple[str, ...],
+) -> tuple[ProvenanceFinding, ...]:
+    findings: list[ProvenanceFinding] = []
+    for constraint in active_constraints:
+        supporting = [
+            hit for hit in memory_hits if constraint in hit.evidence.supports_constraints
+        ]
+        if not supporting:
+            continue
+        findings.append(
+            ProvenanceFinding(
+                finding_id=f"memory-{_slugify(constraint)}",
+                statement=f"Recalled prior evidence supports: {constraint}.",
+                citations=tuple(
+                    EvidenceCitation(
+                        evidence_id=hit.evidence.evidence_id,
+                        note=f"recalled from iteration {hit.source_iteration}",
+                    )
+                    for hit in supporting
+                ),
+                confidence_score=round(max(_memory_hit_strength(hit) for hit in supporting), 3),
+            )
+        )
+    return tuple(findings)
+
+
+def _build_memory_summary(
+    *,
+    memory_hits: list[MemoryHit],
+    supported_constraints: tuple[str, ...],
+) -> str | None:
+    if not memory_hits:
+        return None
+    if not supported_constraints:
+        return (
+            f"Recalled {len(memory_hits)} prior evidence item(s), but none were strong enough "
+            "to replace fresh corroboration."
+        )
+    return (
+        f"Recalled {len(memory_hits)} prior evidence item(s) that strengthened coverage for: "
+        f"{', '.join(supported_constraints)}."
+    )
+
+
+def _build_memory_conflicts(
+    *,
+    evidence: list[EvidenceRecord],
+    memory_hits: list[MemoryHit],
+) -> tuple[EvidenceConflict, ...]:
+    conflicts: list[EvidenceConflict] = []
+    for item in evidence:
+        current_polarity = _text_polarity(item.summary)
+        if current_polarity == "neutral":
+            continue
+        for hit in memory_hits:
+            overlap = set(item.supports_constraints) & set(hit.evidence.supports_constraints)
+            if not overlap:
+                continue
+            memory_polarity = _text_polarity(hit.evidence.summary)
+            if memory_polarity == "neutral" or memory_polarity == current_polarity:
+                continue
+            conflicts.append(
+                EvidenceConflict(
+                    summary=(
+                        "Current evidence and recalled memory disagree on: "
+                        f"{', '.join(sorted(overlap))}."
+                    ),
+                    evidence_ids=(item.evidence_id, hit.evidence.evidence_id),
+                )
+            )
+    unique: dict[tuple[str, ...], EvidenceConflict] = {}
+    for conflict in conflicts:
+        unique[tuple(sorted(conflict.evidence_ids))] = conflict
+    return tuple(unique.values())
+
+
+def _constraint_strength_from_evidence(
+    *,
+    evidence: list[EvidenceRecord],
+    constraint: str,
+) -> float:
+    supporting = [item.quality_score for item in evidence if constraint in item.supports_constraints]
+    return max(supporting, default=0.0)
+
+
+def _constraint_strength_from_memory(
+    *,
+    memory_hits: list[MemoryHit],
+    constraint: str,
+) -> float:
+    supporting = [
+        _memory_hit_strength(hit)
+        for hit in memory_hits
+        if constraint in hit.evidence.supports_constraints
+    ]
+    return max(supporting, default=0.0)
+
+
+def _memory_hit_strength(hit: MemoryHit) -> float:
+    return max(0.0, min(1.0, hit.evidence.quality_score * (1.0 - hit.distance)))
+
+
+def _build_memory_aware_rationale(
+    *,
+    current_covered: set[str],
+    memory_covered: set[str],
+    missing_constraints: tuple[str, ...],
+    weak_memory_constraints: tuple[str, ...],
+) -> str:
+    parts = [
+        "Evaluation combined fresh evidence with recalled Chroma memory."
+    ]
+    if current_covered:
+        parts.append(f"Current evidence covered: {', '.join(sorted(current_covered))}.")
+    if memory_covered:
+        parts.append(f"Prior memory touched: {', '.join(sorted(memory_covered))}.")
+    if weak_memory_constraints:
+        parts.append(
+            "Prior memory suggests partial support for: "
+            f"{', '.join(weak_memory_constraints)}."
+        )
+    if missing_constraints:
+        parts.append(f"Fresh corroboration is still missing for: {', '.join(missing_constraints)}.")
+    if not missing_constraints and not weak_memory_constraints:
+        parts.append("Active constraints are covered strongly enough to finalize.")
+    return " ".join(parts)
+
+
+def _text_polarity(text: str) -> str:
+    normalized = text.lower()
+    negative_markers = (" not ", " no ", " never ", " without ", " absent ", " missing ", " lacks ")
+    if any(marker in f" {normalized} " for marker in negative_markers):
+        return "negative"
+    positive_markers = (" enabled ", " supports ", " includes ", " available ", " allows ", " introduced ")
+    if any(marker in f" {normalized} " for marker in positive_markers):
+        return "positive"
+    return "neutral"
 
 
 def _parse_findings(

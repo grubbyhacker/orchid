@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from orchid.research.contracts import EvaluationResult, EvidenceRecord, SearchRequest
+from orchid.research.contracts import EvaluationResult, EvidenceRecord, MemoryHit, SearchRequest
 from orchid.writer.contracts import MarkdownReport, WriterInput
 
 
@@ -30,6 +30,7 @@ class EvaluateProvider(Protocol):
         scenario_id: str,
         objective: str,
         evidence: list[EvidenceRecord],
+        memory_hits: list[MemoryHit] | None = None,
         active_constraints: tuple[str, ...],
         iteration: int,
     ) -> EvaluationResult:

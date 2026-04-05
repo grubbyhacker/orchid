@@ -46,6 +46,22 @@ class EvidenceRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryHit:
+    evidence: EvidenceRecord
+    distance: float
+    source_iteration: int
+    source_query: str
+
+    def __post_init__(self) -> None:
+        if self.distance < 0.0:
+            raise ValueError("MemoryHit.distance must be non-negative.")
+        if self.source_iteration < 0:
+            raise ValueError("MemoryHit.source_iteration must be non-negative.")
+        if not self.source_query.strip():
+            raise ValueError("MemoryHit.source_query must be non-empty.")
+
+
+@dataclass(frozen=True, slots=True)
 class EvidenceCitation:
     evidence_id: str
     note: str
@@ -120,6 +136,9 @@ class EvaluationResult:
     unresolved_gaps: tuple[UnresolvedGap, ...] = ()
     conflicts: tuple[EvidenceConflict, ...] = ()
     open_questions: tuple[str, ...] = ()
+    memory_findings: tuple[ProvenanceFinding, ...] = ()
+    memory_summary: str | None = None
+    memory_conflicts: tuple[EvidenceConflict, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.score <= 1.0:
@@ -132,6 +151,8 @@ class EvaluationResult:
             raise ValueError("EvaluationResult.next_query_hint cannot be blank.")
         if any(not item.strip() for item in self.open_questions):
             raise ValueError("EvaluationResult.open_questions cannot contain blanks.")
+        if self.memory_summary is not None and not self.memory_summary.strip():
+            raise ValueError("EvaluationResult.memory_summary cannot be blank.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +174,7 @@ class ResearchState:
     active_constraints: tuple[str, ...]
     iteration: int = 0
     evidence: list[EvidenceRecord] = field(default_factory=list)
+    recalled_memory: list[MemoryHit] = field(default_factory=list)
     evaluations: list[EvaluationResult] = field(default_factory=list)
     refinement_history: list[str] = field(default_factory=list)
 

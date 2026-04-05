@@ -2,3 +2,7 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .codex
+data/checkpoints/
+data/chroma/
+outputs/
+data/cassettes/github-copilot-cloud-agent-controls-2026-04-03/

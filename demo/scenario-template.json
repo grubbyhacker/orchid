@@ -1,0 +1,16 @@
+{
+  "scenario_id": "replace-with-topic-slug",
+  "objective": "Explain what changed in a specific release or announcement and why it matters.",
+  "initial_query": "Find grounded evidence about the selected topic.",
+  "base_constraints": [
+    "exact feature name or policy",
+    "exact date or version",
+    "exact operational implication"
+  ],
+  "expected_refinement": "add corroborating details from the official docs",
+  "success_threshold": 0.8,
+  "seed_urls": [
+    "https://example.com/official-announcement",
+    "https://docs.example.com/official-product-page"
+  ]
+}

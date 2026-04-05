@@ -27,6 +27,11 @@ def test_app_runtime_config_from_env_uses_safe_defaults(
     monkeypatch.delenv("ORCHID_RECORD_RETRIEVAL", raising=False)
     monkeypatch.delenv("ORCHID_RETRIEVAL_ALLOWED_DOMAINS", raising=False)
     monkeypatch.delenv("ORCHID_RETRIEVAL_BLOCKED_DOMAINS", raising=False)
+    monkeypatch.delenv("ORCHID_ENABLE_MEMORY_RECALL", raising=False)
+    monkeypatch.delenv("ORCHID_MEMORY_RECALL_LIMIT", raising=False)
+    monkeypatch.delenv("ORCHID_MEMORY_SIMILARITY_THRESHOLD", raising=False)
+    monkeypatch.delenv("ORCHID_MEMORY_CURRENT_EVIDENCE_WEIGHT", raising=False)
+    monkeypatch.delenv("ORCHID_MEMORY_PRIOR_EVIDENCE_WEIGHT", raising=False)
 
     config = AppRuntimeConfig.from_env()
 
@@ -35,6 +40,11 @@ def test_app_runtime_config_from_env_uses_safe_defaults(
     assert config.execution.record_openrouter_cassettes is False
     assert config.execution.enable_checkpoints is True
     assert config.execution.enable_chroma is True
+    assert config.execution.enable_memory_recall is True
+    assert config.execution.memory_recall_limit == 3
+    assert config.execution.memory_similarity_threshold == 0.3
+    assert config.execution.memory_current_evidence_weight == 0.75
+    assert config.execution.memory_prior_evidence_weight == 0.25
     assert config.storage.cassette_library_dir == Path("data/cassettes")
     assert config.storage.checkpoint_path == Path("data/checkpoints/checkpoints.pkl")
     assert config.storage.chroma_dir == Path("data/chroma")
@@ -67,6 +77,11 @@ def test_app_runtime_config_from_env_reads_provider_and_storage_overrides(
     monkeypatch.setenv("ORCHID_PROVIDER_TIMEOUT_SECONDS", "12.5")
     monkeypatch.setenv("ORCHID_ENABLE_CHECKPOINTS", "false")
     monkeypatch.setenv("ORCHID_ENABLE_CHROMA", "false")
+    monkeypatch.setenv("ORCHID_ENABLE_MEMORY_RECALL", "false")
+    monkeypatch.setenv("ORCHID_MEMORY_RECALL_LIMIT", "5")
+    monkeypatch.setenv("ORCHID_MEMORY_SIMILARITY_THRESHOLD", "0.15")
+    monkeypatch.setenv("ORCHID_MEMORY_CURRENT_EVIDENCE_WEIGHT", "0.8")
+    monkeypatch.setenv("ORCHID_MEMORY_PRIOR_EVIDENCE_WEIGHT", "0.2")
     monkeypatch.setenv("ORCHID_CASSETTE_DIR", "/tmp/cassettes")
     monkeypatch.setenv("ORCHID_CHECKPOINT_PATH", "/tmp/checkpoints.pkl")
     monkeypatch.setenv("ORCHID_CHROMA_DIR", "/tmp/chroma")
@@ -87,8 +102,13 @@ def test_app_runtime_config_from_env_reads_provider_and_storage_overrides(
     assert config.execution.record_openrouter_cassettes is True
     assert config.execution.enable_checkpoints is False
     assert config.execution.enable_chroma is False
+    assert config.execution.enable_memory_recall is False
     assert config.execution.retry_policy.max_attempts == 1
     assert config.execution.retry_policy.timeout_seconds == 12.5
+    assert config.execution.memory_recall_limit == 5
+    assert config.execution.memory_similarity_threshold == 0.15
+    assert config.execution.memory_current_evidence_weight == 0.8
+    assert config.execution.memory_prior_evidence_weight == 0.2
     assert config.storage.cassette_library_dir == Path("/tmp/cassettes")
     assert config.storage.checkpoint_path == Path("/tmp/checkpoints.pkl")
     assert config.storage.chroma_dir == Path("/tmp/chroma")

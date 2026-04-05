@@ -47,6 +47,14 @@ def test_chroma_store_persists_evidence_across_fresh_instances(tmp_path: Path) -
     )
     assert matches[0].evidence_id == "ev-0"
     assert matches[0].metadata["iteration"] == 0
+    recalled = reopened.recall_relevant_evidence(
+        scenario_id=scenario.scenario_id,
+        query_text="synthetic pipeline bottleneck mitigation",
+        active_constraints=("identify the bottleneck",),
+        iteration=1,
+    )
+    assert recalled[0].evidence.evidence_id == "ev-0"
+    assert recalled[0].source_iteration == 0
 
 
 def test_langgraph_persists_both_search_iterations_to_chroma(tmp_path: Path) -> None:
@@ -74,3 +82,25 @@ def test_langgraph_persists_both_search_iterations_to_chroma(tmp_path: Path) -> 
     assert result["finalized"] is True
     assert {item.evidence_id for item in persisted} == {"ev-0", "ev-1"}
     assert matches[0].evidence_id == "ev-1"
+
+
+def test_langgraph_recalls_prior_memory_on_follow_up_run(tmp_path: Path) -> None:
+    scenario = build_synthetic_failure_then_refine_scenario()
+    bundle = build_provider_bundle(
+        backend=ProviderBackend.SYNTHETIC,
+        cassette_library_dir=Path("data/cassettes"),
+    )
+    store_path = tmp_path / "memory-aware-store"
+    store = ChromaEvidenceStore(path=store_path)
+    graph = build_research_graph(
+        search_provider=bundle.search,
+        evaluate_provider=bundle.evaluate,
+        evidence_store=store,
+    )
+
+    first_result = graph.invoke(build_initial_graph_state(scenario))
+    second_result = graph.invoke(build_initial_graph_state(scenario))
+
+    assert first_result["finalized"] is True
+    assert second_result["recalled_memory"]
+    assert second_result["recalled_memory"][0].evidence.evidence_id in {"ev-0", "ev-1"}

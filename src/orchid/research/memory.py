@@ -10,7 +10,7 @@ import chromadb
 from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
 from chromadb.config import Settings
 
-from orchid.research.contracts import EvidenceRecord
+from orchid.research.contracts import EvidenceRecord, MemoryHit
 
 
 COLLECTION_NAME = "orchid_evidence"
@@ -22,6 +22,15 @@ class EvidenceMatch:
     document: str
     metadata: dict[str, str | int | float]
     distance: float
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryQuery:
+    scenario_id: str
+    query_text: str
+    active_constraints: tuple[str, ...]
+    iteration: int
+    limit: int = 3
 
 
 class DeterministicEmbeddingFunction(EmbeddingFunction[Documents]):
@@ -69,9 +78,13 @@ class ChromaEvidenceStore:
         path: str | Path,
         collection_name: str = COLLECTION_NAME,
         embedding_function: EmbeddingFunction[Documents] | None = None,
+        memory_recall_limit: int = 3,
+        memory_similarity_threshold: float = 0.3,
     ) -> None:
         self.path = Path(path)
         self.embedding_function = embedding_function or DeterministicEmbeddingFunction()
+        self.memory_recall_limit = memory_recall_limit
+        self.memory_similarity_threshold = memory_similarity_threshold
         self.client = chromadb.PersistentClient(
             path=str(self.path),
             settings=Settings(anonymized_telemetry=False),
@@ -103,6 +116,9 @@ class ChromaEvidenceStore:
                     "evidence_id": item.evidence_id,
                     "title": item.title,
                     "source_uri": item.source_uri,
+                    "source_domain": item.source_domain or "",
+                    "retrieved_at": item.retrieved_at or "",
+                    "stored_at": "stored-via-graph",
                     "quality_score": item.quality_score,
                     "supports_constraints": ", ".join(item.supports_constraints),
                 }
@@ -128,6 +144,8 @@ class ChromaEvidenceStore:
                     str(metadata["supports_constraints"])
                 ),
                 quality_score=float(metadata["quality_score"]),
+                source_domain=self._optional_str(metadata.get("source_domain")),
+                retrieved_at=self._optional_str(metadata.get("retrieved_at")),
             )
             for metadata, document in zip(metadatas, documents)
         ]
@@ -160,6 +178,68 @@ class ChromaEvidenceStore:
             for metadata, document, distance in zip(metadatas, documents, distances)
         ]
 
+    def has_evidence(self, *, scenario_id: str) -> bool:
+        result = self.collection.get(
+            where={"scenario_id": scenario_id},
+            limit=1,
+            include=[],
+        )
+        return bool(result["ids"])
+
+    def recall_relevant_evidence(
+        self,
+        *,
+        scenario_id: str,
+        query_text: str,
+        active_constraints: tuple[str, ...],
+        iteration: int,
+        limit: int | None = None,
+        exclude_evidence_ids: tuple[str, ...] = (),
+    ) -> list[MemoryHit]:
+        del iteration
+        query = MemoryQuery(
+            scenario_id=scenario_id,
+            query_text=query_text,
+            active_constraints=active_constraints,
+            iteration=0,
+            limit=limit or self.memory_recall_limit,
+        )
+        matches = self.query_evidence(
+            scenario_id=query.scenario_id,
+            query_text=self._build_memory_query_text(query),
+            n_results=query.limit + len(exclude_evidence_ids),
+        )
+
+        hits: list[MemoryHit] = []
+        excluded = set(exclude_evidence_ids)
+        for match in matches:
+            if match.evidence_id in excluded:
+                continue
+            if match.distance > self.memory_similarity_threshold:
+                continue
+            hits.append(
+                MemoryHit(
+                    evidence=EvidenceRecord(
+                        evidence_id=match.evidence_id,
+                        title=str(match.metadata["title"]),
+                        summary=self._extract_summary(match.document),
+                        source_uri=str(match.metadata["source_uri"]),
+                        supports_constraints=self._split_constraints(
+                            str(match.metadata["supports_constraints"])
+                        ),
+                        quality_score=float(match.metadata["quality_score"]),
+                        source_domain=self._optional_str(match.metadata.get("source_domain")),
+                        retrieved_at=self._optional_str(match.metadata.get("retrieved_at")),
+                    ),
+                    distance=match.distance,
+                    source_iteration=int(match.metadata["iteration"]),
+                    source_query=str(match.metadata["query_text"]),
+                )
+            )
+            if len(hits) >= query.limit:
+                break
+        return hits
+
     def _build_document(self, *, query_text: str, evidence: EvidenceRecord) -> str:
         supported = ", ".join(evidence.supports_constraints)
         return (
@@ -179,3 +259,13 @@ class ChromaEvidenceStore:
         if not encoded:
             return ()
         return tuple(part.strip() for part in encoded.split(",") if part.strip())
+
+    def _build_memory_query_text(self, query: MemoryQuery) -> str:
+        constraint_text = ", ".join(query.active_constraints)
+        return f"{query.query_text}\nconstraints: {constraint_text}"
+
+    def _optional_str(self, value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None

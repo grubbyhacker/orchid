@@ -57,16 +57,25 @@
 - Hardened the Markdown writer so substantive claim sections carry evidence citations and the references section only emits finalized cited evidence
 - Added deterministic tests for citation lineage, invalid citation rejection, source-backed retrieval findings, and end-to-end provenance-aware report output
 - Verified the expanded suite passes with `36 passed`
+- Added an inline-scenario CLI surface so maintainers can run non-synthetic objectives without editing Python or authoring a scenario file first
+- Added top-level runtime documentation in `README.md` covering architecture, execution modes, env controls, and output locations
+- Added end-to-end CLI coverage for the supported offline retrieval replay path using inline operator inputs
+- Confirmed milestone 7 acceptance criteria are implemented in code and documentation
+- Evolved Chroma from passive persistence into evaluator-visible agent memory with explicit memory recall APIs
+- Wired the research graph to recall prior scenario evidence from Chroma and pass it into retrieval evaluation
+- Added memory-aware evaluation scoring, gap analysis, and conflict reporting while keeping fresh evidence primary
+- Extended Markdown reports to surface memory context, memory-backed findings, and memory-origin references
+- Added deterministic tests covering Chroma recall, memory-aware evaluation, and memory-aware report output
 
 ### Current Focus
 
-- Milestone 6 provenance-aware evaluation and writing are implemented
-- Next focus: operator surface and final hardening
+- Milestone 7 operator surface and final hardening are implemented
+- Next focus: stronger semantic embeddings and retrieval quality beyond literal constraint matching
 
 ### Next Steps
 
-1. Finish the narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
-2. Improve retrieval-side matching or evaluation so demo and production scenarios can express semantic constraints without depending on literal phrase overlap
+1. Decide whether to keep deterministic local embeddings as the only default or add a real embedding backend behind an explicit live mode
+2. Improve retrieval-side matching so semantic constraints benefit from Chroma memory rather than still depending on literal phrase overlap
 3. Decide whether the retrieval path should remain seed-URL-first or add a similarly safe discovery layer under the same allowlist and rate-limit policy
 
 ### Risks / Open Constraints
@@ -82,3 +91,5 @@
 - Retrieval demos can still fail closed for legitimate reasons if byte budgets or per-domain request caps are undersized for the selected scenario
 - The current retrieval matcher is intentionally simple and benefits from literal, source-backed constraints; richer semantic matching remains future work
 - Report provenance now depends on evaluators continuing to emit valid evidence IDs; the writer rejects invalid lineage, but future provider changes should preserve that contract explicitly
+- The new inline operator surface intentionally keeps runtime control in environment variables rather than adding a second config channel, which is simpler today but may feel sparse if the PoC grows beyond demo scope
+- Chroma memory recall currently uses the deterministic local embedding function, which is good for replayability but still weaker semantically than a real embedding backend

@@ -22,6 +22,8 @@ from orchid.providers.adapters import (
 from orchid.config import AppRuntimeConfig, ProviderRuntimeConfig, ExecutionRuntimeConfig, StorageRuntimeConfig
 from orchid.research.contracts import (
     EvaluationStatus,
+    EvidenceRecord,
+    MemoryHit,
     ResearchScenario,
     SearchRequest,
     build_synthetic_failure_then_refine_scenario,
@@ -259,6 +261,97 @@ def test_retrieval_evaluator_returns_source_backed_findings() -> None:
         for citation in finding.citations
     } == {"retrieval-0-0", "retrieval-0-1"}
     assert evaluation.unresolved_gaps == ()
+
+
+def test_retrieval_evaluator_can_finalize_with_strong_recalled_memory() -> None:
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(backend=ProviderBackend.RETRIEVAL),
+        execution=ExecutionRuntimeConfig(
+            memory_current_evidence_weight=0.75,
+            memory_prior_evidence_weight=0.25,
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+    current_evidence = [
+        EvidenceRecord(
+            evidence_id="retrieval-live-0",
+            title="Runner controls source",
+            summary="GitHub introduced organization runner controls.",
+            source_uri="https://github.blog/example-runner",
+            supports_constraints=("organization runner controls",),
+            quality_score=0.9,
+        )
+    ]
+    recalled_memory = [
+        MemoryHit(
+            evidence=EvidenceRecord(
+                evidence_id="memory-0",
+                title="Firewall settings source",
+                summary="GitHub introduced organization firewall settings.",
+                source_uri="https://github.blog/example-firewall",
+                supports_constraints=("organization firewall settings",),
+                quality_score=0.95,
+            ),
+            distance=0.0,
+            source_iteration=0,
+            source_query="earlier query",
+        )
+    ]
+
+    evaluation = bundle.evaluate.evaluate(
+        scenario_id="memory-aware-demo",
+        objective="Explain GitHub cloud agent changes.",
+        evidence=current_evidence,
+        memory_hits=recalled_memory,
+        active_constraints=(
+            "organization runner controls",
+            "organization firewall settings",
+        ),
+        iteration=1,
+    )
+
+    assert evaluation.status is EvaluationStatus.PASS
+    assert evaluation.memory_findings
+    assert evaluation.memory_summary is not None
+    assert evaluation.memory_findings[0].citations[0].evidence_id == "memory-0"
+
+
+def test_retrieval_evaluator_marks_weak_memory_as_gap() -> None:
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(backend=ProviderBackend.RETRIEVAL),
+        execution=ExecutionRuntimeConfig(),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+    recalled_memory = [
+        MemoryHit(
+            evidence=EvidenceRecord(
+                evidence_id="memory-weak",
+                title="Weak prior source",
+                summary="Some prior notes mention firewall settings without much detail.",
+                source_uri="https://example.test/memory",
+                supports_constraints=("organization firewall settings",),
+                quality_score=0.5,
+            ),
+            distance=0.4,
+            source_iteration=0,
+            source_query="older query",
+        )
+    ]
+
+    evaluation = bundle.evaluate.evaluate(
+        scenario_id="memory-aware-demo",
+        objective="Explain GitHub cloud agent changes.",
+        evidence=[],
+        memory_hits=recalled_memory,
+        active_constraints=("organization firewall settings",),
+        iteration=1,
+    )
+
+    assert evaluation.status is EvaluationStatus.REFINE
+    assert evaluation.unresolved_gaps
+    assert "Prior memory suggests partial support" in evaluation.unresolved_gaps[0].explanation
 
 
 def test_retrieval_search_provider_blocks_disallowed_domains() -> None:

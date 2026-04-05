@@ -17,6 +17,7 @@ def build_writer_input(state: ResearchGraphState) -> WriterInput:
         final_query=state["active_query"],
         refinement_history=tuple(state["refinement_history"]),
         evidence=tuple(state["evidence"]),
+        memory_hits=tuple(state["recalled_memory"]),
         final_evaluation=final_evaluation,
     )
 
@@ -31,6 +32,8 @@ class SimpleMarkdownWriter(WriterProvider):
         ) or "- none"
         supported_lines = self._format_findings(writer_input, use_low_confidence=False)
         low_confidence_lines = self._format_findings(writer_input, use_low_confidence=True)
+        memory_lines = self._format_memory_findings(writer_input)
+        memory_summary = writer_input.final_evaluation.memory_summary or "- none"
         gap_lines = "\n".join(
             f"- {item.constraint}: {item.explanation}"
             for item in writer_input.final_evaluation.unresolved_gaps
@@ -41,6 +44,10 @@ class SimpleMarkdownWriter(WriterProvider):
         conflict_lines = "\n".join(
             f"- {item.summary} [{', '.join(item.evidence_ids)}]"
             for item in writer_input.final_evaluation.conflicts
+        ) or "- none"
+        memory_conflict_lines = "\n".join(
+            f"- {item.summary} [{', '.join(item.evidence_ids)}]"
+            for item in writer_input.final_evaluation.memory_conflicts
         ) or "- none"
         reference_lines = self._format_references(writer_input)
 
@@ -63,6 +70,12 @@ class SimpleMarkdownWriter(WriterProvider):
                 "## Low-Confidence Findings",
                 low_confidence_lines,
                 "",
+                "## Memory Context",
+                memory_summary,
+                "",
+                "## Memory-Supported Findings",
+                memory_lines,
+                "",
                 "## Open Gaps",
                 gap_lines,
                 "",
@@ -71,6 +84,9 @@ class SimpleMarkdownWriter(WriterProvider):
                 "",
                 "## Conflicting Evidence",
                 conflict_lines,
+                "",
+                "## Memory Conflicts",
+                memory_conflict_lines,
                 "",
                 "## Evaluation Summary",
                 writer_input.final_evaluation.rationale,
@@ -118,6 +134,7 @@ class SimpleMarkdownWriter(WriterProvider):
             for finding in (
                 *writer_input.final_evaluation.supported_findings,
                 *writer_input.final_evaluation.low_confidence_findings,
+                *writer_input.final_evaluation.memory_findings,
             )
             for citation in finding.citations
         }
@@ -126,19 +143,48 @@ class SimpleMarkdownWriter(WriterProvider):
             for conflict in writer_input.final_evaluation.conflicts
             for evidence_id in conflict.evidence_ids
         )
-        referenced_evidence = [
-            item for item in writer_input.evidence if item.evidence_id in cited_ids
-        ]
+        cited_ids.update(
+            evidence_id
+            for conflict in writer_input.final_evaluation.memory_conflicts
+            for evidence_id in conflict.evidence_ids
+        )
+        referenced_evidence = {
+            item.evidence_id: ("current", item)
+            for item in writer_input.evidence
+            if item.evidence_id in cited_ids
+        }
+        for hit in writer_input.memory_hits:
+            if hit.evidence.evidence_id not in cited_ids:
+                continue
+            referenced_evidence.setdefault(hit.evidence.evidence_id, ("memory", hit.evidence))
         if not referenced_evidence:
             return "- none"
 
         lines: list[str] = []
-        for item in referenced_evidence:
+        for source_kind, item in referenced_evidence.values():
             domain = item.source_domain or "n/a"
             retrieved_at = item.retrieved_at or "n/a"
             lines.append(
                 "- "
                 f"{item.evidence_id}: {item.title}. "
-                f"Source={item.source_uri}. Domain={domain}. Retrieved={retrieved_at}."
+                f"Source={item.source_uri}. Domain={domain}. Retrieved={retrieved_at}. "
+                f"Origin={source_kind}."
+            )
+        return "\n".join(lines)
+
+    def _format_memory_findings(self, writer_input: WriterInput) -> str:
+        findings = writer_input.final_evaluation.memory_findings
+        if not findings:
+            return "- none"
+
+        lines: list[str] = []
+        for finding in findings:
+            citation_labels = ", ".join(
+                f"{citation.evidence_id}: {citation.note}" for citation in finding.citations
+            )
+            lines.append(
+                "- "
+                f"{finding.statement} "
+                f"(confidence={finding.confidence_score:.2f}; citations=[{citation_labels}])"
             )
         return "\n".join(lines)
