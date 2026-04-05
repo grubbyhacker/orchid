@@ -1,0 +1,94 @@
+# Milestone 5 Demo
+
+This repo now supports a simple "grounding vs. hallucination" comparison using the same scenario file across two backends:
+
+- `openrouter`: model-generated evidence without web retrieval
+- `retrieval`: source-backed evidence from explicit seed URLs, with replay-first fetches
+
+## Recommended Demo Topic
+
+Use the scenario in `demo/github-copilot-cloud-agent-controls-2026-04-03.json`.
+
+Why this topic works:
+
+- it is recent enough that grounded retrieval matters
+- it is technical and specific rather than generic news
+- it can be sourced from official GitHub properties
+- it avoids Google and YouTube entirely
+
+Seed URLs in that scenario:
+
+- `https://github.blog/changelog/2026-04-03-organization-runner-controls-for-copilot-cloud-agent`
+- `https://github.blog/changelog/2026-04-03-organization-firewall-settings-for-copilot-cloud-agent`
+- `https://docs.github.com/copilot/how-tos/administer-copilot/manage-for-organization/configure-runner-for-coding-agent`
+
+## Step 1: Abridged Run
+
+This shows the pre-grounding style: the model invents plausible evidence instead of retrieving real sources.
+
+```bash
+ORCHID_PROVIDER_BACKEND=openrouter \
+ORCHID_ALLOW_LIVE_OPENROUTER=true \
+ORCHID_RECORD_OPENROUTER=true \
+OPENROUTER_API_KEY=... \
+PYTHONPATH=src python3 -m orchid.main \
+  --scenario-file demo/github-copilot-cloud-agent-controls-2026-04-03.json \
+  --show-evidence-ledger
+```
+
+What to point out:
+
+- evidence items will look coherent
+- source URIs will be `openrouter://...`
+- there will be no real URL provenance
+
+## Step 2: Grounded Live Retrieval
+
+This hits only the explicit seed URLs and respects the local retrieval policy.
+
+```bash
+ORCHID_PROVIDER_BACKEND=retrieval \
+ORCHID_ALLOW_LIVE_RETRIEVAL=true \
+ORCHID_RECORD_RETRIEVAL=true \
+ORCHID_RETRIEVAL_ALLOWED_DOMAINS=github.blog,docs.github.com \
+ORCHID_RETRIEVAL_MIN_INTERVAL_SECONDS=2.0 \
+ORCHID_RETRIEVAL_MAX_REQUESTS_PER_DOMAIN=2 \
+PYTHONPATH=src python3 -m orchid.main \
+  --scenario-file demo/github-copilot-cloud-agent-controls-2026-04-03.json \
+  --verbose-retrieval \
+  --show-evidence-ledger
+```
+
+What to point out:
+
+- console logs should show `retrieval record fetch ...` on first capture
+- the seed URLs are official GitHub sources
+- the evidence ledger prints real URLs, domains, and retrieval timestamps
+
+## Step 3: Offline Replay
+
+Run the same retrieval command again, but disable live traffic and recording:
+
+```bash
+ORCHID_PROVIDER_BACKEND=retrieval \
+ORCHID_ALLOW_LIVE_RETRIEVAL=false \
+ORCHID_RECORD_RETRIEVAL=false \
+ORCHID_RETRIEVAL_ALLOWED_DOMAINS=github.blog,docs.github.com \
+PYTHONPATH=src python3 -m orchid.main \
+  --scenario-file demo/github-copilot-cloud-agent-controls-2026-04-03.json \
+  --verbose-retrieval \
+  --show-evidence-ledger
+```
+
+What to point out:
+
+- console logs should show `retrieval replay fetch ...`
+- the run should complete from local cassettes
+- the evidence ledger should still show the grounded URLs
+
+## Safety Notes
+
+- live retrieval is opt-in
+- retrieval is seed-URL-first, not open-web crawling
+- Google and YouTube are blocked by default in the retrieval policy
+- rate-limit or challenge responses fail closed

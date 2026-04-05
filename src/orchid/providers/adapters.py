@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -24,6 +25,9 @@ from orchid.research.contracts import (
 
 if TYPE_CHECKING:
     from orchid.config import AppRuntimeConfig
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class ProviderBackend(str, Enum):
@@ -309,6 +313,12 @@ class RetrievalTransport:
             and self.policy.record_mode == "none"
             and not cassette_path.exists()
         ):
+            LOGGER.info(
+                "retrieval live fetch domain=%s url=%s cassette=%s",
+                domain,
+                url,
+                cassette_name,
+            )
             return self._request_live(url=url)
 
         recorder = vcr.VCR(
@@ -324,6 +334,14 @@ class RetrievalTransport:
         for _attempt in range(1, self.retry_policy.max_attempts + 1):
             try:
                 with recorder.use_cassette(str(cassette_path), allow_playback_repeats=True):
+                    mode = "replay" if cassette_path.exists() else "record"
+                    LOGGER.info(
+                        "retrieval %s fetch domain=%s url=%s cassette=%s",
+                        mode,
+                        domain,
+                        url,
+                        cassette_name,
+                    )
                     response = requests.get(
                         url,
                         headers=headers,
@@ -377,6 +395,11 @@ class RetrievalTransport:
             return
         remaining = self.policy.min_interval_seconds - (time.monotonic() - last_request_at)
         if remaining > 0:
+            LOGGER.info(
+                "retrieval wait domain=%s delay_seconds=%.3f",
+                domain,
+                remaining,
+            )
             time.sleep(remaining)
 
     def _record_request(self, domain: str) -> None:

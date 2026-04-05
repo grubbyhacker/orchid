@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import argparse
+import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from orchid.config import AppRuntimeConfig
 from orchid.providers.adapters import build_provider_bundle
 from orchid.research.checkpointing import FileCheckpointSaver
-from orchid.research.contracts import ResearchScenario, build_synthetic_failure_then_refine_scenario
+from orchid.research.contracts import (
+    EvidenceRecord,
+    ResearchScenario,
+    build_synthetic_failure_then_refine_scenario,
+)
 from orchid.research.graph import build_initial_graph_state, build_research_graph
 from orchid.research.memory import ChromaEvidenceStore
 from orchid.writer.contracts import MarkdownReport
@@ -80,9 +87,68 @@ def write_report(
     return report_path
 
 
+def load_scenario(path: Path) -> ResearchScenario:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return ResearchScenario(
+        scenario_id=str(payload["scenario_id"]),
+        objective=str(payload["objective"]),
+        initial_query=str(payload["initial_query"]),
+        base_constraints=tuple(payload["base_constraints"]),
+        expected_refinement=str(payload["expected_refinement"]),
+        success_threshold=float(payload["success_threshold"]),
+        seed_urls=tuple(payload.get("seed_urls", ())),
+    )
+
+
+def format_evidence_ledger(evidence: list[EvidenceRecord]) -> str:
+    if not evidence:
+        return "Evidence ledger: none"
+
+    lines = ["Evidence ledger:"]
+    for item in evidence:
+        retrieved_at = item.retrieved_at or "n/a"
+        domain = item.source_domain or "n/a"
+        lines.append(
+            " - "
+            f"{item.evidence_id} | domain={domain} | retrieved_at={retrieved_at} | "
+            f"url={item.source_uri}"
+        )
+    return "\n".join(lines)
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run the Orchid research pipeline.")
+    parser.add_argument(
+        "--scenario-file",
+        type=Path,
+        help="Path to a JSON file describing the research scenario.",
+    )
+    parser.add_argument(
+        "--show-evidence-ledger",
+        action="store_true",
+        help="Print the final evidence ledger to stdout after the run.",
+    )
+    parser.add_argument(
+        "--verbose-retrieval",
+        action="store_true",
+        help="Enable retrieval transport logs for live and replay fetches.",
+    )
+    return parser
+
+
 def main() -> int:
-    result = run_pipeline(runtime_config=AppRuntimeConfig.from_env())
+    args = build_arg_parser().parse_args()
+    if args.verbose_retrieval:
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    scenario = load_scenario(args.scenario_file) if args.scenario_file else None
+    result = run_pipeline(
+        runtime_config=AppRuntimeConfig.from_env(),
+        scenario=scenario,
+    )
     print(result.report_path)
+    if args.show_evidence_ledger:
+        print(format_evidence_ledger(result.final_state["evidence"]))
     return 0
 
 
