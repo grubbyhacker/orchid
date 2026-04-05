@@ -8,6 +8,8 @@ from orchid.writer.contracts import MarkdownReport, WriterInput
 
 
 def build_writer_input(state: ResearchGraphState) -> WriterInput:
+    if not state["evaluations"]:
+        raise ValueError("Cannot build writer input without at least one evaluation.")
     final_evaluation = state["evaluations"][-1]
     return WriterInput(
         scenario_id=state["scenario"].scenario_id,
@@ -21,16 +23,26 @@ def build_writer_input(state: ResearchGraphState) -> WriterInput:
 
 @dataclass(frozen=True, slots=True)
 class SimpleMarkdownWriter(WriterProvider):
-    """Narrow typed writer boundary for milestone 1."""
+    """Deterministic provenance-aware Markdown writer."""
 
     def write_report(self, writer_input: WriterInput) -> MarkdownReport:
-        evidence_lines = "\n".join(
-            f"- {item.title}: {item.summary} ({item.source_uri})"
-            for item in writer_input.evidence
-        )
         refinement_lines = "\n".join(
             f"- {item}" for item in writer_input.refinement_history
         ) or "- none"
+        supported_lines = self._format_findings(writer_input, use_low_confidence=False)
+        low_confidence_lines = self._format_findings(writer_input, use_low_confidence=True)
+        gap_lines = "\n".join(
+            f"- {item.constraint}: {item.explanation}"
+            for item in writer_input.final_evaluation.unresolved_gaps
+        ) or "- none"
+        open_question_lines = "\n".join(
+            f"- {item}" for item in writer_input.final_evaluation.open_questions
+        ) or "- none"
+        conflict_lines = "\n".join(
+            f"- {item.summary} [{', '.join(item.evidence_ids)}]"
+            for item in writer_input.final_evaluation.conflicts
+        ) or "- none"
+        reference_lines = self._format_references(writer_input)
 
         body = "\n".join(
             [
@@ -45,16 +57,88 @@ class SimpleMarkdownWriter(WriterProvider):
                 "## Refinement History",
                 refinement_lines,
                 "",
-                "## Evidence",
-                evidence_lines,
+                "## Supported Conclusions",
+                supported_lines,
                 "",
-                "## Narrow Pipe Analysis",
+                "## Low-Confidence Findings",
+                low_confidence_lines,
+                "",
+                "## Open Gaps",
+                gap_lines,
+                "",
+                "## Open Questions",
+                open_question_lines,
+                "",
+                "## Conflicting Evidence",
+                conflict_lines,
+                "",
+                "## Evaluation Summary",
                 writer_input.final_evaluation.rationale,
                 "",
                 f"Final score: {writer_input.final_evaluation.score:.2f}",
+                "",
+                "## References",
+                reference_lines,
             ]
         )
         return MarkdownReport(
             title=f"Report: {writer_input.scenario_id}",
             body=body,
         )
+
+    def _format_findings(
+        self,
+        writer_input: WriterInput,
+        *,
+        use_low_confidence: bool,
+    ) -> str:
+        findings = (
+            writer_input.final_evaluation.low_confidence_findings
+            if use_low_confidence
+            else writer_input.final_evaluation.supported_findings
+        )
+        if not findings:
+            return "- none"
+
+        lines: list[str] = []
+        for finding in findings:
+            citation_labels = ", ".join(
+                f"{citation.evidence_id}: {citation.note}" for citation in finding.citations
+            )
+            lines.append(
+                "- "
+                f"{finding.statement} "
+                f"(confidence={finding.confidence_score:.2f}; citations=[{citation_labels}])"
+            )
+        return "\n".join(lines)
+
+    def _format_references(self, writer_input: WriterInput) -> str:
+        cited_ids = {
+            citation.evidence_id
+            for finding in (
+                *writer_input.final_evaluation.supported_findings,
+                *writer_input.final_evaluation.low_confidence_findings,
+            )
+            for citation in finding.citations
+        }
+        cited_ids.update(
+            evidence_id
+            for conflict in writer_input.final_evaluation.conflicts
+            for evidence_id in conflict.evidence_ids
+        )
+        referenced_evidence = [
+            item for item in writer_input.evidence if item.evidence_id in cited_ids
+        ]
+        if not referenced_evidence:
+            return "- none"
+
+        lines: list[str] = []
+        for item in referenced_evidence:
+            domain = item.source_domain or "n/a"
+            retrieved_at = item.retrieved_at or "n/a"
+            lines.append(
+                "- "
+                f"{item.evidence_id}: {item.title}. "
+                f"Source={item.source_uri}. Domain={domain}. Retrieved={retrieved_at}."
+            )
+        return "\n".join(lines)

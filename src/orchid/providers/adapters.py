@@ -17,10 +17,14 @@ import vcr
 
 from orchid.providers.contracts import EvaluateProvider, SearchProvider
 from orchid.research.contracts import (
+    EvidenceCitation,
+    EvidenceConflict,
     EvaluationResult,
     EvaluationStatus,
     EvidenceRecord,
+    ProvenanceFinding,
     SearchRequest,
+    UnresolvedGap,
 )
 
 if TYPE_CHECKING:
@@ -575,6 +579,20 @@ class SyntheticEvaluateProvider:
             rationale=response["rationale"],
             missing_constraints=tuple(response["missing_constraints"]),
             next_query_hint=response.get("next_query_hint"),
+            supported_findings=_build_supported_findings(
+                evidence=evidence,
+                active_constraints=active_constraints,
+            ),
+            low_confidence_findings=_build_low_confidence_findings(evidence=evidence),
+            unresolved_gaps=_build_unresolved_gaps(
+                evidence=evidence,
+                missing_constraints=tuple(response["missing_constraints"]),
+            ),
+            conflicts=_build_conflicts(evidence=evidence),
+            open_questions=_build_open_questions(
+                active_constraints=active_constraints,
+                missing_constraints=tuple(response["missing_constraints"]),
+            ),
         )
 
 
@@ -667,12 +685,34 @@ class ConstraintCoverageEvaluateProvider:
                 ),
                 missing_constraints=missing_constraints,
                 next_query_hint=f"find sources covering: {missing_text}",
+                supported_findings=_build_supported_findings(
+                    evidence=evidence,
+                    active_constraints=active_constraints,
+                ),
+                low_confidence_findings=_build_low_confidence_findings(evidence=evidence),
+                unresolved_gaps=_build_unresolved_gaps(
+                    evidence=evidence,
+                    missing_constraints=missing_constraints,
+                ),
+                conflicts=_build_conflicts(evidence=evidence),
+                open_questions=_build_open_questions(
+                    active_constraints=active_constraints,
+                    missing_constraints=missing_constraints,
+                ),
             )
         return EvaluationResult(
             status=EvaluationStatus.PASS,
             score=score,
             rationale="Retrieved evidence covered the active constraints with source-backed material.",
             missing_constraints=(),
+            supported_findings=_build_supported_findings(
+                evidence=evidence,
+                active_constraints=active_constraints,
+            ),
+            low_confidence_findings=_build_low_confidence_findings(evidence=evidence),
+            unresolved_gaps=(),
+            conflicts=_build_conflicts(evidence=evidence),
+            open_questions=(),
         )
 
 
@@ -782,12 +822,42 @@ class OpenRouterEvaluateProvider:
             ),
         )
         payload = _parse_response_content_as_json(response)
+        missing_constraints = tuple(payload.get("missing_constraints", ()))
         return EvaluationResult(
             status=EvaluationStatus(str(payload["status"])),
             score=_coerce_quality_score(payload["score"]),
             rationale=str(payload["rationale"]).strip(),
-            missing_constraints=tuple(payload.get("missing_constraints", ())),
+            missing_constraints=missing_constraints,
             next_query_hint=payload.get("next_query_hint"),
+            supported_findings=_parse_findings(
+                payload=payload.get("supported_findings"),
+                fallback=_build_supported_findings(
+                    evidence=evidence,
+                    active_constraints=active_constraints,
+                ),
+            ),
+            low_confidence_findings=_parse_findings(
+                payload=payload.get("low_confidence_findings"),
+                fallback=_build_low_confidence_findings(evidence=evidence),
+            ),
+            unresolved_gaps=_parse_unresolved_gaps(
+                payload=payload.get("unresolved_gaps"),
+                fallback=_build_unresolved_gaps(
+                    evidence=evidence,
+                    missing_constraints=missing_constraints,
+                ),
+            ),
+            conflicts=_parse_conflicts(
+                payload=payload.get("conflicts"),
+                fallback=_build_conflicts(evidence=evidence),
+            ),
+            open_questions=_parse_open_questions(
+                payload=payload.get("open_questions"),
+                fallback=_build_open_questions(
+                    active_constraints=active_constraints,
+                    missing_constraints=missing_constraints,
+                ),
+            ),
         )
 
 
@@ -816,8 +886,243 @@ def _build_openrouter_request(
     return request_body
 
 
+def _build_supported_findings(
+    *,
+    evidence: list[EvidenceRecord],
+    active_constraints: tuple[str, ...],
+) -> tuple[ProvenanceFinding, ...]:
+    findings: list[ProvenanceFinding] = []
+    for constraint in active_constraints:
+        supporting = [
+            item for item in evidence if constraint in item.supports_constraints
+        ]
+        if not supporting:
+            continue
+        confidence = round(max(item.quality_score for item in supporting), 3)
+        findings.append(
+            ProvenanceFinding(
+                finding_id=_slugify(constraint),
+                statement=f"Available evidence supports: {constraint}.",
+                citations=tuple(
+                    EvidenceCitation(
+                        evidence_id=item.evidence_id,
+                        note=item.title,
+                    )
+                    for item in supporting
+                ),
+                confidence_score=confidence,
+            )
+        )
+    return tuple(findings)
+
+
+def _build_low_confidence_findings(
+    *,
+    evidence: list[EvidenceRecord],
+) -> tuple[ProvenanceFinding, ...]:
+    findings: list[ProvenanceFinding] = []
+    for item in evidence:
+        if item.quality_score >= 0.7:
+            continue
+        findings.append(
+            ProvenanceFinding(
+                finding_id=f"low-confidence-{item.evidence_id}",
+                statement=(
+                    f"Evidence '{item.title}' contributes to the evaluation but remains weak."
+                ),
+                citations=(
+                    EvidenceCitation(
+                        evidence_id=item.evidence_id,
+                        note=f"quality={item.quality_score:.2f}",
+                    ),
+                ),
+                confidence_score=item.quality_score,
+            )
+        )
+    return tuple(findings)
+
+
+def _build_unresolved_gaps(
+    *,
+    evidence: list[EvidenceRecord],
+    missing_constraints: tuple[str, ...],
+) -> tuple[UnresolvedGap, ...]:
+    if not missing_constraints:
+        return ()
+    observed = sorted(
+        {
+            constraint
+            for item in evidence
+            for constraint in item.supports_constraints
+        }
+    )
+    evidence_context = ", ".join(observed) if observed else "no covered constraints"
+    return tuple(
+        UnresolvedGap(
+            constraint=constraint,
+            explanation=(
+                "The finalized evidence set does not yet cover this constraint. "
+                f"Observed coverage: {evidence_context}."
+            ),
+        )
+        for constraint in missing_constraints
+    )
+
+
+def _build_conflicts(
+    *,
+    evidence: list[EvidenceRecord],
+) -> tuple[EvidenceConflict, ...]:
+    grouped: dict[str, list[EvidenceRecord]] = {}
+    for item in evidence:
+        for constraint in item.supports_constraints:
+            grouped.setdefault(constraint, []).append(item)
+    conflicts: list[EvidenceConflict] = []
+    for constraint, supporting in grouped.items():
+        if len(supporting) < 2:
+            continue
+        quality_values = {round(item.quality_score, 3) for item in supporting}
+        if len(quality_values) < 2:
+            continue
+        conflicts.append(
+            EvidenceConflict(
+                summary=(
+                    f"Constraint '{constraint}' is supported by evidence with differing quality signals."
+                ),
+                evidence_ids=tuple(item.evidence_id for item in supporting),
+            )
+        )
+    return tuple(conflicts)
+
+
+def _build_open_questions(
+    *,
+    active_constraints: tuple[str, ...],
+    missing_constraints: tuple[str, ...],
+) -> tuple[str, ...]:
+    if not missing_constraints:
+        return ()
+    return tuple(
+        f"What source-backed evidence can satisfy '{constraint}'?"
+        for constraint in missing_constraints
+        if constraint in active_constraints
+    )
+
+
+def _parse_findings(
+    *,
+    payload: Any,
+    fallback: tuple[ProvenanceFinding, ...],
+) -> tuple[ProvenanceFinding, ...]:
+    if not isinstance(payload, list):
+        return fallback
+    findings: list[ProvenanceFinding] = []
+    for index, item in enumerate(payload):
+        if not isinstance(item, dict):
+            return fallback
+        citations_payload = item.get("citations")
+        if not isinstance(citations_payload, list) or not citations_payload:
+            return fallback
+        try:
+            findings.append(
+                ProvenanceFinding(
+                    finding_id=str(item.get("finding_id") or f"finding-{index}").strip(),
+                    statement=str(item["statement"]).strip(),
+                    citations=tuple(
+                        EvidenceCitation(
+                            evidence_id=str(citation["evidence_id"]).strip(),
+                            note=str(citation.get("note") or "source").strip(),
+                        )
+                        for citation in citations_payload
+                        if isinstance(citation, dict)
+                    ),
+                    confidence_score=_coerce_quality_score(
+                        item.get("confidence_score", item.get("confidence", 0.0))
+                    ),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return fallback
+    return tuple(findings) or fallback
+
+
+def _parse_unresolved_gaps(
+    *,
+    payload: Any,
+    fallback: tuple[UnresolvedGap, ...],
+) -> tuple[UnresolvedGap, ...]:
+    if not isinstance(payload, list):
+        return fallback
+    gaps: list[UnresolvedGap] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return fallback
+        try:
+            gaps.append(
+                UnresolvedGap(
+                    constraint=str(item["constraint"]).strip(),
+                    explanation=str(item["explanation"]).strip(),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return fallback
+    return tuple(gaps)
+
+
+def _parse_conflicts(
+    *,
+    payload: Any,
+    fallback: tuple[EvidenceConflict, ...],
+) -> tuple[EvidenceConflict, ...]:
+    if not isinstance(payload, list):
+        return fallback
+    conflicts: list[EvidenceConflict] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return fallback
+        evidence_ids = item.get("evidence_ids")
+        if not isinstance(evidence_ids, list):
+            return fallback
+        try:
+            conflicts.append(
+                EvidenceConflict(
+                    summary=str(item["summary"]).strip(),
+                    evidence_ids=tuple(str(value).strip() for value in evidence_ids),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return fallback
+    return tuple(conflicts)
+
+
+def _parse_open_questions(
+    *,
+    payload: Any,
+    fallback: tuple[str, ...],
+) -> tuple[str, ...]:
+    if not isinstance(payload, list):
+        return fallback
+    try:
+        normalized = tuple(str(item).strip() for item in payload)
+    except Exception:
+        return fallback
+    if any(not item for item in normalized):
+        return fallback
+    return normalized
+
+
 def _normalized_domain(url: str) -> str:
     return urlparse(url).netloc.lower()
+
+
+def _slugify(text: str) -> str:
+    slug = "".join(
+        character if character.isalnum() else "-"
+        for character in text.lower().strip()
+    )
+    while "--" in slug:
+        slug = slug.replace("--", "-")
+    return slug.strip("-") or "finding"
 
 
 def _domain_matches(domain: str, patterns: tuple[str, ...]) -> bool:

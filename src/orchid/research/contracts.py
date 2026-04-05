@@ -30,6 +30,83 @@ class EvidenceRecord:
     source_domain: str | None = None
     retrieved_at: str | None = None
 
+    def __post_init__(self) -> None:
+        if not self.evidence_id.strip():
+            raise ValueError("EvidenceRecord.evidence_id must be non-empty.")
+        if not self.title.strip():
+            raise ValueError("EvidenceRecord.title must be non-empty.")
+        if not self.summary.strip():
+            raise ValueError("EvidenceRecord.summary must be non-empty.")
+        if not self.source_uri.strip():
+            raise ValueError("EvidenceRecord.source_uri must be non-empty.")
+        if not 0.0 <= self.quality_score <= 1.0:
+            raise ValueError("EvidenceRecord.quality_score must be between 0.0 and 1.0.")
+        if any(not item.strip() for item in self.supports_constraints):
+            raise ValueError("EvidenceRecord.supports_constraints cannot contain blanks.")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceCitation:
+    evidence_id: str
+    note: str
+
+    def __post_init__(self) -> None:
+        if not self.evidence_id.strip():
+            raise ValueError("EvidenceCitation.evidence_id must be non-empty.")
+        if not self.note.strip():
+            raise ValueError("EvidenceCitation.note must be non-empty.")
+
+
+@dataclass(frozen=True, slots=True)
+class ProvenanceFinding:
+    finding_id: str
+    statement: str
+    citations: tuple[EvidenceCitation, ...]
+    confidence_score: float
+
+    def __post_init__(self) -> None:
+        if not self.finding_id.strip():
+            raise ValueError("ProvenanceFinding.finding_id must be non-empty.")
+        if not self.statement.strip():
+            raise ValueError("ProvenanceFinding.statement must be non-empty.")
+        if not self.citations:
+            raise ValueError("ProvenanceFinding.citations must not be empty.")
+        if not 0.0 <= self.confidence_score <= 1.0:
+            raise ValueError(
+                "ProvenanceFinding.confidence_score must be between 0.0 and 1.0."
+            )
+        citation_ids = [item.evidence_id for item in self.citations]
+        if len(citation_ids) != len(set(citation_ids)):
+            raise ValueError("ProvenanceFinding.citations cannot repeat evidence IDs.")
+
+
+@dataclass(frozen=True, slots=True)
+class UnresolvedGap:
+    constraint: str
+    explanation: str
+
+    def __post_init__(self) -> None:
+        if not self.constraint.strip():
+            raise ValueError("UnresolvedGap.constraint must be non-empty.")
+        if not self.explanation.strip():
+            raise ValueError("UnresolvedGap.explanation must be non-empty.")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceConflict:
+    summary: str
+    evidence_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.summary.strip():
+            raise ValueError("EvidenceConflict.summary must be non-empty.")
+        if not self.evidence_ids:
+            raise ValueError("EvidenceConflict.evidence_ids must not be empty.")
+        if any(not item.strip() for item in self.evidence_ids):
+            raise ValueError("EvidenceConflict.evidence_ids cannot contain blanks.")
+        if len(self.evidence_ids) != len(set(self.evidence_ids)):
+            raise ValueError("EvidenceConflict.evidence_ids cannot repeat values.")
+
 
 @dataclass(frozen=True, slots=True)
 class EvaluationResult:
@@ -38,6 +115,23 @@ class EvaluationResult:
     rationale: str
     missing_constraints: tuple[str, ...]
     next_query_hint: str | None = None
+    supported_findings: tuple[ProvenanceFinding, ...] = ()
+    low_confidence_findings: tuple[ProvenanceFinding, ...] = ()
+    unresolved_gaps: tuple[UnresolvedGap, ...] = ()
+    conflicts: tuple[EvidenceConflict, ...] = ()
+    open_questions: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.score <= 1.0:
+            raise ValueError("EvaluationResult.score must be between 0.0 and 1.0.")
+        if not self.rationale.strip():
+            raise ValueError("EvaluationResult.rationale must be non-empty.")
+        if any(not item.strip() for item in self.missing_constraints):
+            raise ValueError("EvaluationResult.missing_constraints cannot contain blanks.")
+        if self.next_query_hint is not None and not self.next_query_hint.strip():
+            raise ValueError("EvaluationResult.next_query_hint cannot be blank.")
+        if any(not item.strip() for item in self.open_questions):
+            raise ValueError("EvaluationResult.open_questions cannot contain blanks.")
 
 
 @dataclass(frozen=True, slots=True)

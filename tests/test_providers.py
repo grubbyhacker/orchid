@@ -93,6 +93,11 @@ def test_synthetic_evaluate_provider_replays_manual_cassette() -> None:
     assert evaluation.next_query_hint == (
         "add mitigation details and concrete resolution evidence"
     )
+    assert evaluation.supported_findings[0].citations[0].evidence_id == "ev-0"
+    assert evaluation.unresolved_gaps[0].constraint == (
+        "include mitigation details and concrete resolution evidence"
+    )
+    assert evaluation.low_confidence_findings[0].citations[0].evidence_id == "ev-0"
 
 
 def test_replay_transport_fails_fast_when_cassette_is_missing() -> None:
@@ -207,6 +212,53 @@ def test_retrieval_search_provider_replays_safe_html_sources() -> None:
     assert evidence[0].retrieved_at is not None
     assert "identify the bottleneck" in evidence[0].supports_constraints
     assert "show why the first pass is insufficient" in evidence[1].supports_constraints
+
+
+def test_retrieval_evaluator_returns_source_backed_findings() -> None:
+    scenario = _build_retrieval_scenario()
+    runtime_config = AppRuntimeConfig(
+        provider=ProviderRuntimeConfig(
+            backend=ProviderBackend.RETRIEVAL,
+            retrieval_policy=RetrievalSafetyPolicy(
+                allowed_domains=("allowed.source.test",),
+                max_requests_per_domain=2,
+                min_interval_seconds=0.0,
+                max_pages_per_run=2,
+            ),
+        ),
+        execution=ExecutionRuntimeConfig(
+            retry_policy=RetryPolicy(max_attempts=1, timeout_seconds=0.1),
+        ),
+        storage=StorageRuntimeConfig(cassette_library_dir=CASSETTE_DIR),
+    )
+    bundle = build_provider_bundle(runtime_config=runtime_config)
+    evidence = bundle.search.search(
+        SearchRequest(
+            scenario_id=scenario.scenario_id,
+            objective=scenario.objective,
+            query_text=scenario.initial_query,
+            constraints=scenario.base_constraints,
+            iteration=0,
+            seed_urls=scenario.seed_urls,
+        )
+    )
+
+    evaluation = bundle.evaluate.evaluate(
+        scenario_id=scenario.scenario_id,
+        objective=scenario.objective,
+        evidence=evidence,
+        active_constraints=scenario.base_constraints,
+        iteration=0,
+    )
+
+    assert evaluation.status is EvaluationStatus.PASS
+    assert evaluation.supported_findings
+    assert {
+        citation.evidence_id
+        for finding in evaluation.supported_findings
+        for citation in finding.citations
+    } == {"retrieval-0-0", "retrieval-0-1"}
+    assert evaluation.unresolved_gaps == ()
 
 
 def test_retrieval_search_provider_blocks_disallowed_domains() -> None:

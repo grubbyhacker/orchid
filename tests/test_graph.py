@@ -29,6 +29,12 @@ def test_langgraph_flow_refines_once_then_succeeds() -> None:
         "add mitigation details and concrete resolution evidence"
     ]
     assert result["evidence"][0].evidence_id == "ev-1"
+    assert result["evaluations"][0].supported_findings[0].citations[0].evidence_id == "ev-0"
+    assert result["evaluations"][0].unresolved_gaps[0].constraint == (
+        "include mitigation details and concrete resolution evidence"
+    )
+    assert result["evaluations"][1].supported_findings[0].citations[0].evidence_id == "ev-1"
+    assert result["evaluations"][1].unresolved_gaps == ()
 
 
 def test_langgraph_checkpoint_resume_persists_and_completes(tmp_path: Path) -> None:
@@ -71,3 +77,4 @@ def test_langgraph_checkpoint_resume_persists_and_completes(tmp_path: Path) -> N
     assert result["iteration"] == 1
     assert len(result["evaluations"]) == 2
     assert result["evaluations"][1].status is EvaluationStatus.PASS
+    assert result["evaluations"][1].supported_findings

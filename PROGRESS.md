@@ -53,18 +53,21 @@
 - Added config validation to reject placeholder OpenRouter API key values before provider startup
 - Tightened the demo scenario constraints to use literal source-backed phrases after the first live retrieval run exposed matcher drift and runaway refinement
 - Confirmed the full grounding demo succeeds live and via replay once the scenario-specific retrieval budgets are set appropriately
+- Implemented provenance-aware evaluation findings, unresolved gaps, open questions, and conflict tracking with typed validation at the contract boundary
+- Hardened the Markdown writer so substantive claim sections carry evidence citations and the references section only emits finalized cited evidence
+- Added deterministic tests for citation lineage, invalid citation rejection, source-backed retrieval findings, and end-to-end provenance-aware report output
+- Verified the expanded suite passes with `36 passed`
 
 ### Current Focus
 
-- Milestone 5 retrieval safety and source-backed search are implemented
-- Next focus: provenance-aware evaluation and writing
+- Milestone 6 provenance-aware evaluation and writing are implemented
+- Next focus: operator surface and final hardening
 
 ### Next Steps
 
-1. Extend the evidence, evaluation, and writer contracts so final reports can cite concrete sources and expose unresolved gaps
+1. Finish the narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
 2. Improve retrieval-side matching or evaluation so demo and production scenarios can express semantic constraints without depending on literal phrase overlap
 3. Decide whether the retrieval path should remain seed-URL-first or add a similarly safe discovery layer under the same allowlist and rate-limit policy
-4. Finish with a narrow operator surface, top-level runtime documentation, and final hardening around the supported offline and optional live paths
 
 ### Risks / Open Constraints
 
@@ -78,4 +81,4 @@
 - Retrieval safety now depends on keeping live mode opt-in and domain allowlists narrow; broad web discovery remains intentionally disabled by default
 - Retrieval demos can still fail closed for legitimate reasons if byte budgets or per-domain request caps are undersized for the selected scenario
 - The current retrieval matcher is intentionally simple and benefits from literal, source-backed constraints; richer semantic matching remains future work
-- Report credibility is still limited by the absence of first-class source citations and provenance-aware output contracts
+- Report provenance now depends on evaluators continuing to emit valid evidence IDs; the writer rejects invalid lineage, but future provider changes should preserve that contract explicitly

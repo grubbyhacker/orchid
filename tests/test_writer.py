@@ -26,7 +26,13 @@ def test_markdown_writer_emits_required_sections_from_graph_result() -> None:
     assert "## Objective" in report.body
     assert "## Final Query" in report.body
     assert "## Refinement History" in report.body
-    assert "## Evidence" in report.body
-    assert "## Narrow Pipe Analysis" in report.body
+    assert "## Supported Conclusions" in report.body
+    assert "## Low-Confidence Findings" in report.body
+    assert "## Open Gaps" in report.body
+    assert "## Evaluation Summary" in report.body
+    assert "## References" in report.body
     assert "add mitigation details and concrete resolution evidence" in report.body
     assert "The refined evidence explains both the bottleneck and the mitigation path." in report.body
+    assert "Available evidence supports: identify the bottleneck." in report.body
+    assert "ev-1: Synthetic bottleneck mitigation." in report.body
+    assert "ev-0" not in report.body
