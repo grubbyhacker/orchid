@@ -277,8 +277,6 @@ def test_run_demo_script_runs_replay_demo_from_scenario_file(tmp_path: Path) -> 
             str(script_path),
             "--scenario-file",
             "demo/github-copilot-cloud-agent-controls-2026-04-03.json",
-            "--allowed-domains",
-            "github.blog,docs.github.com",
             "--output-dir",
             str(output_dir),
             "--checkpoint-path",
@@ -295,6 +293,8 @@ def test_run_demo_script_runs_replay_demo_from_scenario_file(tmp_path: Path) -> 
 
     assert result.returncode == 0, result.stderr
     assert "orchid demo mode=replay" in result.stdout
+    assert "allowed_domains=github.blog,docs.github.com" in result.stdout
+    assert "max_requests=2" in result.stdout
     assert "Evidence ledger:" in result.stdout
 
     report_path = output_dir / "github-copilot-cloud-agent-controls-2026-04-03.md"
@@ -302,3 +302,45 @@ def test_run_demo_script_runs_replay_demo_from_scenario_file(tmp_path: Path) -> 
     report_body = report_path.read_text(encoding="utf-8")
     assert "## Memory Context" in report_body
     assert "## References" in report_body
+
+
+def test_cli_entrypoint_reports_runtime_errors_without_traceback(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "PYTHONPATH": str(repo_root / "src"),
+            "ORCHID_PROVIDER_BACKEND": "retrieval",
+            "ORCHID_CASSETTE_DIR": str(repo_root / "data" / "cassettes"),
+            "ORCHID_OUTPUT_DIR": str(tmp_path / "outputs"),
+            "ORCHID_CHECKPOINT_PATH": str(tmp_path / "checkpoints" / "state.pkl"),
+            "ORCHID_CHROMA_DIR": str(tmp_path / "chroma"),
+            "ORCHID_ENABLE_CHECKPOINTS": "false",
+            "ORCHID_ENABLE_CHROMA": "false",
+            "ORCHID_ALLOW_LIVE_RETRIEVAL": "false",
+            "ORCHID_RECORD_RETRIEVAL": "false",
+            "ORCHID_RETRIEVAL_ALLOWED_DOMAINS": "allowed.source.test",
+            "ORCHID_RETRIEVAL_MAX_REQUESTS_PER_DOMAIN": "1",
+            "ORCHID_RETRIEVAL_MAX_PAGES_PER_RUN": "2",
+            "ORCHID_RETRIEVAL_MIN_INTERVAL_SECONDS": "0.0",
+        }
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "orchid.main",
+            "--scenario-file",
+            "demo/github-copilot-cloud-agent-controls-2026-04-03.json",
+        ],
+        cwd=repo_root,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert "orchid runtime error:" in result.stderr
+    assert "Traceback" not in result.stderr

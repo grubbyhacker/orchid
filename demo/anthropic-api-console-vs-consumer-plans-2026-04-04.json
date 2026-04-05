@@ -1,0 +1,17 @@
+{
+  "scenario_id": "anthropic-api-console-vs-consumer-plans-2026-04-04",
+  "objective": "Explain whether Anthropic consumer Claude plans include API access for third-party tools and what billing path is required instead.",
+  "initial_query": "Find grounded evidence about whether Anthropic Free, Pro, or Max plans include API usage for third-party tools.",
+  "base_constraints": [
+    "Pro plan does not include API usage through Console",
+    "Claude.ai paid plans and the Anthropic API Console are separate products",
+    "API and Workbench usage is billed via prepaid usage credits"
+  ],
+  "expected_refinement": "add corroborating billing and plan separation details from Anthropic support docs",
+  "success_threshold": 0.8,
+  "seed_urls": [
+    "https://support.claude.com/en/articles/8325606-what-is-claude",
+    "https://support.claude.com/en/articles/9876003-i-subscribe-to-a-paid-claude-ai-plan-why-do-i-have-to-pay-separately-for-api-usage-on-console",
+    "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-api-usage"
+  ]
+}

@@ -114,3 +114,59 @@ What to point out:
 - Google and YouTube are blocked by default in the retrieval policy
 - rate-limit or challenge responses fail closed
 - the GitHub Docs page in this scenario requires a higher byte cap than the global default
+
+## Chroma Memory Demo
+
+The Anthropic support-doc scenario is a good way to show what Chroma does in Orchid today.
+
+Use these two scenario files:
+
+- `demo/anthropic-api-console-vs-consumer-plans-2026-04-04.json`
+- `demo/anthropic-api-console-vs-consumer-plans-memory-step-b-2026-04-04.json`
+
+Important detail:
+
+- both files share the same `scenario_id`
+- that allows the second run to recall prior evidence from Chroma
+
+### Step A: Populate Memory With The Full Source Set
+
+```bash
+scripts/run_demo.sh \
+  --scenario-file demo/anthropic-api-console-vs-consumer-plans-2026-04-04.json \
+  --mode live \
+  --output-dir outputs/anthropic-a \
+  --chroma-dir data/chroma \
+  --show-evidence-ledger
+```
+
+What to point out:
+
+- this run uses the full 3-page bounded source set
+- evidence is persisted into Chroma for the shared scenario ID
+- the report should primarily reflect current evidence
+
+### Step B: Run A Related Scenario With An Incomplete Fresh Source Set
+
+```bash
+scripts/run_demo.sh \
+  --scenario-file demo/anthropic-api-console-vs-consumer-plans-memory-step-b-2026-04-04.json \
+  --mode replay \
+  --output-dir outputs/anthropic-b \
+  --chroma-dir data/chroma \
+  --show-evidence-ledger
+```
+
+What to point out:
+
+- this run only refreshes 2 of the 3 pages
+- Orchid does not discover the missing page automatically
+- instead, the evaluator can recall prior evidence from Chroma for the same scenario
+- the report should now show memory-aware sections such as `## Memory Context` and `## Memory-Supported Findings`
+- referenced evidence may be labeled with `Origin=memory`
+
+### Correct Framing
+
+- Chroma here is bounded agent memory, not open-web retrieval
+- the second run benefits from prior scenario evidence, but Orchid still depends on operator-defined source sets
+- this is a good demo of durable memory and evaluation continuity, not autonomous discovery

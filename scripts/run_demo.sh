@@ -12,11 +12,11 @@ Required:
 
 Options:
   --mode live|replay           Retrieval mode. Default: replay
-  --allowed-domains CSV        Domain allowlist for retrieval
+  --allowed-domains CSV        Domain allowlist for retrieval. Default: derived from seed URLs
   --output-dir PATH            Report output directory. Default: outputs
   --checkpoint-path PATH       Checkpoint file path. Default: data/checkpoints/checkpoints.pkl
   --chroma-dir PATH            Chroma directory. Default: data/chroma
-  --max-requests N             Max requests per domain. Default: 2
+  --max-requests N             Max requests per domain. Default: derived from seed URLs
   --max-pages N                Max pages per run. Default: 3
   --max-bytes N                Max bytes per page. Default: 600000
   --min-interval SECONDS       Min interval between requests. Default: 2.0 for live, 0.0 for replay
@@ -47,7 +47,7 @@ ALLOWED_DOMAINS=""
 OUTPUT_DIR="outputs"
 CHECKPOINT_PATH="data/checkpoints/checkpoints.pkl"
 CHROMA_DIR="data/chroma"
-MAX_REQUESTS="2"
+MAX_REQUESTS=""
 MAX_PAGES="3"
 MAX_BYTES="600000"
 MIN_INTERVAL=""
@@ -149,8 +149,49 @@ if [[ "$MODE" != "live" && "$MODE" != "replay" ]]; then
 fi
 
 if [[ -z "$ALLOWED_DOMAINS" ]]; then
-  echo "--allowed-domains is required for retrieval safety." >&2
+  ALLOWED_DOMAINS="$(python3 - "$SCENARIO_FILE" <<'PY'
+import json
+import sys
+from urllib.parse import urlparse
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+domains = []
+for url in payload.get("seed_urls", []):
+    domain = urlparse(url).netloc.strip().lower()
+    if domain and domain not in domains:
+        domains.append(domain)
+
+print(",".join(domains))
+PY
+)"
+fi
+
+if [[ -z "$ALLOWED_DOMAINS" ]]; then
+  echo "Could not derive allowed domains from scenario seed URLs." >&2
   exit 2
+fi
+
+if [[ -z "$MAX_REQUESTS" ]]; then
+  MAX_REQUESTS="$(python3 - "$SCENARIO_FILE" <<'PY'
+import json
+import sys
+from collections import Counter
+from urllib.parse import urlparse
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+counts = Counter()
+for url in payload.get("seed_urls", []):
+    domain = urlparse(url).netloc.strip().lower()
+    if domain:
+        counts[domain] += 1
+
+print(max(counts.values(), default=2))
+PY
+)"
 fi
 
 if [[ -z "$MIN_INTERVAL" ]]; then
@@ -188,5 +229,5 @@ if [[ "$VERBOSE_RETRIEVAL" == "true" ]]; then
   CMD+=(--verbose-retrieval)
 fi
 
-echo "orchid demo mode=$MODE scenario=$SCENARIO_FILE output_dir=$OUTPUT_DIR"
+echo "orchid demo mode=$MODE scenario=$SCENARIO_FILE output_dir=$OUTPUT_DIR allowed_domains=$ALLOWED_DOMAINS max_requests=$MAX_REQUESTS"
 "${CMD[@]}"

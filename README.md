@@ -1,6 +1,10 @@
 # Orchid
 
-Constraint-aware research agent PoC focused on explicit state, replay-first execution, and traceable Markdown output.
+Orchid is a technical demo and learning project for its author, built to explore LangGraph orchestration, replay-first agent workflows, Chroma-backed memory, and traceable report generation.
+
+It is a constraint-aware research agent PoC focused on explicit state, replay-first execution, and traceable Markdown output.
+
+Orchid is intentionally narrow. It is useful for grounded analysis over a bounded source set. It is not a general autonomous web researcher.
 
 ## Architecture
 
@@ -21,6 +25,92 @@ Default development posture is offline and replay-first:
 - OpenRouter live traffic is opt-in
 - grounded retrieval live traffic is opt-in
 - checkpoints, Chroma, and output paths are controlled by env vars
+
+## What Orchid Is
+
+Orchid is good at:
+
+- taking a specific research objective and explicit constraints
+- retrieving evidence from known or operator-approved sources
+- iterating through search, evaluation, and refinement with explicit state
+- writing a traceable Markdown report with source references
+- replaying runs offline from local cassettes
+- using Chroma as local evidence memory to enrich evaluation across runs
+
+In practical terms, Orchid works best when you already know the sources or at least the domains you want it to consider.
+
+## What Orchid Is Not
+
+Orchid is not currently:
+
+- a general-purpose arbitrary-topic web research agent
+- an open-web crawler
+- a search-engine replacement
+- a semantic discovery system that can find authoritative sources from a topic alone
+- a fully autonomous source-ranking and trust-assessment engine
+
+For retrieval mode today, the operator still provides the topic framing, the constraints, the seed URLs, and the domain allowlist.
+
+## Current Boundary
+
+Today the most reliable Orchid workflow is:
+
+1. Choose a topic.
+2. Choose 2-4 authoritative seed URLs.
+3. Express the constraints as literal, source-backed phrases.
+4. Run Orchid against that bounded source set.
+
+That means Orchid is strongest at:
+
+- release-note analysis
+- changelog or announcement synthesis
+- comparing official docs and official blog posts
+- grounded reporting over known documentation sets
+
+It is weaker at:
+
+- broad news research
+- open-ended discovery across the web
+- vague or highly semantic prompts without source-aware phrasing
+- topics where the source set itself is the main unknown
+
+## Gap To Arbitrary-Topic Research
+
+The gap between Orchid today and “give it any topic and let it go research” is substantial but well-defined.
+
+### Missing discovery
+
+Orchid can fetch known pages safely, but it cannot yet discover which pages to fetch for a new topic. A true arbitrary-topic flow would need a discovery layer such as search-engine APIs, a curated index, or another tool-backed search step.
+
+### Missing source selection
+
+Even after discovery, Orchid would need to decide which sources are authoritative enough to trust. Today that choice is deliberately externalized to the operator through `seed_urls` and `ORCHID_RETRIEVAL_ALLOWED_DOMAINS`.
+
+### Limited semantic matching
+
+Constraint matching is still intentionally simple. The current system works best when constraints resemble phrases that actually appear in source text. Chroma now helps memory and evaluation, but it does not yet solve first-pass open-ended semantic discovery.
+
+### Safety model is scoped to bounded retrieval
+
+Orchid already has a conservative fail-closed retrieval policy: allowlists, blocked domains, request caps, byte caps, redirect caps, and challenge-page rejection. That model is well-suited for seed-URL retrieval, but broad autonomous web exploration would require more policy around source reputation, crawl depth, robots behavior, duplicate suppression, and anti-abuse handling.
+
+### Query planning is still narrow
+
+The graph can refine constraints and rerun retrieval, but it does not yet plan a broader discovery strategy on its own. Arbitrary-topic research would require the agent to generate search sub-questions, discover new sources, compare them, and adapt its plan based on what it finds.
+
+### Evaluation would need to get stronger
+
+Once the system starts pulling from heterogeneous sources, evaluation would need deeper source weighting, conflict handling, recency reasoning, and trust scoring than the current bounded-source evaluator.
+
+## Recommended Positioning
+
+The clearest way to describe Orchid today is:
+
+- “a grounded research runner for bounded, operator-approved sources”
+- “a replay-first research PoC with explicit state, durable checkpoints, and traceable outputs”
+- “a tool for analyzing known source sets, not for discovering the web from scratch”
+
+That is a useful product boundary and keeps the system understandable. It also avoids turning Orchid into a much more complex general-purpose agent before the narrow workflow is fully hardened.
 
 ## Execution Modes
 

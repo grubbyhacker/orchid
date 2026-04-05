@@ -4,11 +4,18 @@ import argparse
 import json
 import logging
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from orchid.config import AppRuntimeConfig
-from orchid.providers.adapters import build_provider_bundle
+from orchid.providers.adapters import (
+    OpenRouterConfigurationError,
+    OpenRouterResponseError,
+    RetrievalPolicyError,
+    RetrievalResponseError,
+    build_provider_bundle,
+)
 from orchid.research.checkpointing import FileCheckpointSaver
 from orchid.research.contracts import (
     EvidenceRecord,
@@ -265,10 +272,19 @@ def main() -> int:
         scenario = resolve_scenario_from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
-    result = run_pipeline(
-        runtime_config=AppRuntimeConfig.from_env(),
-        scenario=scenario,
-    )
+    try:
+        result = run_pipeline(
+            runtime_config=AppRuntimeConfig.from_env(),
+            scenario=scenario,
+        )
+    except (
+        RetrievalPolicyError,
+        RetrievalResponseError,
+        OpenRouterConfigurationError,
+        OpenRouterResponseError,
+    ) as exc:
+        print(f"orchid runtime error: {exc}", file=sys.stderr, flush=True)
+        return 2
     print(result.report_path)
     if args.show_evidence_ledger:
         print(format_evidence_ledger(result.final_state["evidence"]))
